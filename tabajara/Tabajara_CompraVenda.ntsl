@@ -1,8 +1,10 @@
 // TABAJARA COMPRA E VENDA - entrada e saída no rompimento do candle sinal
 // Verde    = média de 20 subindo e fechamento acima dela
 // Vermelho = média de 20 caindo e fechamento abaixo dela
+//   (com ExigeInclinacao = 0, basta o fechamento acima/abaixo da média de 20)
 // Entrada: candle verde acima das 2 médias arma compra na MÁXIMA dele;
 //          candle vermelho abaixo das 2 médias arma venda na MÍNIMA dele.
+//          Com EntradaMercado = 1, entra a mercado no candle seguinte.
 // Saída:   comprado sai no rompimento da mínima de um candle vermelho;
 //          vendido sai no rompimento da máxima de um candle verde.
 // Toda ordem vale só no candle seguinte. Não rompeu: cancela.
@@ -14,6 +16,8 @@ input
   UsaFiltro(1);        // 1 = exige as 2 médias para entrar; 0 = só a média de 20
   SoPrimeiro(0);       // 1 = só o 1º candle da cor arma a entrada; 0 = todo candle da cor arma
   SaiNoRompimento(0);  // 1 = sai no rompimento do candle da cor contrária; 0 = sai a mercado
+  ExigeInclinacao(1);  // 1 = Tabajara original (média de 20 subindo/caindo); 0 = só o fechamento contra a média
+  EntradaMercado(0);   // 1 = entra a mercado no candle seguinte; 0 = ordem stop na máxima/mínima
 var
   vM20, vMFiltro : Float;
   vVerde, vVermelho, vVerdeAnt, vVermelhoAnt : Boolean;
@@ -40,10 +44,20 @@ begin
   vVermelho := False;
   vVerdeAnt := False;
   vVermelhoAnt := False;
-  if (vM20 > vM20[1]) and (Close > vM20) then vVerde := True;
-  if (vM20 < vM20[1]) and (Close < vM20) then vVermelho := True;
-  if (vM20[1] > vM20[2]) and (Close[1] > vM20[1]) then vVerdeAnt := True;
-  if (vM20[1] < vM20[2]) and (Close[1] < vM20[1]) then vVermelhoAnt := True;
+  if (ExigeInclinacao = 1) then
+  begin
+    if (vM20 > vM20[1]) and (Close > vM20) then vVerde := True;
+    if (vM20 < vM20[1]) and (Close < vM20) then vVermelho := True;
+    if (vM20[1] > vM20[2]) and (Close[1] > vM20[1]) then vVerdeAnt := True;
+    if (vM20[1] < vM20[2]) and (Close[1] < vM20[1]) then vVermelhoAnt := True;
+  end
+  else
+  begin
+    if (Close > vM20) then vVerde := True;
+    if (Close < vM20) then vVermelho := True;
+    if (Close[1] > vM20[1]) then vVerdeAnt := True;
+    if (Close[1] < vM20[1]) then vVermelhoAnt := True;
+  end;
   if vVerde then PaintBar(clGreen)
   else if vVermelho then PaintBar(clRed);
 
@@ -67,10 +81,18 @@ begin
     else BuyToCoverAtMarket;
   end;
 
-  // entrada: ordem pendurada no extremo do candle sinal, só para o candle seguinte
+  // entrada: a mercado ou ordem pendurada no extremo do candle sinal, só para o candle seguinte
   if not HasPosition then
   begin
-    if vPodeComprar then BuyStop(High)
-    else if vPodeVender then SellShortStop(Low);
+    if vPodeComprar then
+    begin
+      if (EntradaMercado = 1) then BuyAtMarket
+      else BuyStop(High);
+    end
+    else if vPodeVender then
+    begin
+      if (EntradaMercado = 1) then SellShortAtMarket
+      else SellShortStop(Low);
+    end;
   end;
 end;
