@@ -1,0 +1,76 @@
+// TABAJARA COMPRA E VENDA - entrada e saída no rompimento do candle sinal
+// Verde    = média de 20 subindo e fechamento acima dela
+// Vermelho = média de 20 caindo e fechamento abaixo dela
+// Entrada: candle verde acima das 2 médias arma compra na MÁXIMA dele;
+//          candle vermelho abaixo das 2 médias arma venda na MÍNIMA dele.
+// Saída:   comprado sai no rompimento da mínima de um candle vermelho;
+//          vendido sai no rompimento da máxima de um candle verde.
+// Toda ordem vale só no candle seguinte. Não rompeu: cancela.
+// TipoMedia escolhe o tipo das 2 médias: 0 = aritmética | 1 = exponencial.
+input
+  PeriodoCurta(20);    // média do Tabajara
+  PeriodoFiltro(200);  // segunda média
+  TipoMedia(0);        // 0 = aritmética | 1 = exponencial (vale para as 2 médias)
+  UsaFiltro(1);        // 1 = exige as 2 médias para entrar; 0 = só a média de 20
+  SoPrimeiro(0);       // 1 = só o 1º candle da cor arma a entrada; 0 = todo candle da cor arma
+  SaiNoRompimento(0);  // 1 = sai no rompimento do candle da cor contrária; 0 = sai a mercado
+var
+  vM20, vMFiltro : Float;
+  vVerde, vVermelho, vVerdeAnt, vVermelhoAnt : Boolean;
+  vAcimaDas2, vAbaixoDas2, vPodeComprar, vPodeVender : Boolean;
+begin
+  // médias: aritméticas ou exponenciais, conforme TipoMedia
+  if (TipoMedia = 1) then
+  begin
+    vM20 := MediaExp(PeriodoCurta, Close);
+    vMFiltro := MediaExp(PeriodoFiltro, Close);
+  end
+  else
+  begin
+    vM20 := Media(PeriodoCurta, Close);
+    vMFiltro := Media(PeriodoFiltro, Close);
+  end;
+  Plot(vM20);
+  Plot2(vMFiltro);
+  SetPlotColor(1, clAqua);
+  SetPlotColor(2, clWhite);
+
+  // cores do Tabajara (candle atual e anterior)
+  vVerde := False;
+  vVermelho := False;
+  vVerdeAnt := False;
+  vVermelhoAnt := False;
+  if (vM20 > vM20[1]) and (Close > vM20) then vVerde := True;
+  if (vM20 < vM20[1]) and (Close < vM20) then vVermelho := True;
+  if (vM20[1] > vM20[2]) and (Close[1] > vM20[1]) then vVerdeAnt := True;
+  if (vM20[1] < vM20[2]) and (Close[1] < vM20[1]) then vVermelhoAnt := True;
+  if vVerde then PaintBar(clGreen)
+  else if vVermelho then PaintBar(clRed);
+
+  // posição do preço em relação às 2 médias
+  vAcimaDas2 := (Close > vM20) and ((UsaFiltro = 0) or (Close > vMFiltro));
+  vAbaixoDas2 := (Close < vM20) and ((UsaFiltro = 0) or (Close < vMFiltro));
+
+  // candle sinal de entrada
+  vPodeComprar := vVerde and vAcimaDas2 and ((SoPrimeiro = 0) or (not vVerdeAnt));
+  vPodeVender := vVermelho and vAbaixoDas2 and ((SoPrimeiro = 0) or (not vVermelhoAnt));
+
+  // saídas pela cor contrária
+  if IsBought and vVermelho then
+  begin
+    if (SaiNoRompimento = 1) then SellToCoverStop(Low)   // sai se romper a mínima do vermelho
+    else SellToCoverAtMarket;                            // sai a mercado no próximo candle
+  end;
+  if IsSold and vVerde then
+  begin
+    if (SaiNoRompimento = 1) then BuyToCoverStop(High)   // sai se romper a máxima do verde
+    else BuyToCoverAtMarket;
+  end;
+
+  // entrada: ordem pendurada no extremo do candle sinal, só para o candle seguinte
+  if not HasPosition then
+  begin
+    if vPodeComprar then BuyStop(High)
+    else if vPodeVender then SellShortStop(Low);
+  end;
+end;
