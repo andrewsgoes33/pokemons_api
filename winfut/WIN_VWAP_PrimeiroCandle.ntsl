@@ -1,31 +1,38 @@
 // =============================================================
-// WINFUT - Primeiro candle do dia contra a VWAP diaria
+// WINFUT - Rompimento do primeiro candle do dia com filtro de VWAP
 //
-// No fechamento do primeiro candle do dia:
-//   fechou ACIMA da VWAP      -> compra a mercado
-//   fechou ABAIXO da VWAP     -> venda a mercado
+// Primeiro candle do dia:
+//   fechou ACIMA da VWAP      -> ordem de COMPRA stop na maxima dele
+//   fechou ABAIXO da VWAP     -> ordem de VENDA stop na minima dele
 //   fechou exatamente na VWAP -> nao opera
+// A ordem fica armada, candle a candle, ate executar ou ate o candle
+//   de HoraLimiteEntrada. Depois que o preco toca o gatilho, ela nao
+//   e armada de novo: no maximo uma operacao por dia.
 // Saida em OCO: alvo de Alvo pontos (ordem limite) e stop de Stop
 //   pontos (ordem stop), contados do preco medio real da posicao
-//   (BuyPrice / SellPrice). No maximo uma operacao por dia.
-// Se nem o alvo nem o stop forem atingidos, zera a mercado a partir
-//   do candle de HoraZerar.
+//   (BuyPrice / SellPrice). Se nem o alvo nem o stop forem atingidos,
+//   zera a mercado a partir do candle de HoraZerar.
 //
 // Use em grafico intradiario (1, 5, 15, 60 min...): o "primeiro
 //   candle" e o primeiro candle do tempo grafico escolhido. No
-//   intradiario o Profit roda o codigo no fechamento do candle, entao
-//   a ordem a mercado executa na abertura do 2o candle do dia.
+//   intradiario o Profit roda o codigo no fechamento de cada candle.
+// O primeiro candle do dia e achado voltando candle a candle ate a
+//   data mudar, sem depender de variavel guardada entre candles.
 // VWAP(1) = VWAP diaria, que reinicia a cada pregao.
-// FolgaStop: distancia entre o disparo e o limite da ordem stop de
-//   saida, para ela executar mesmo num movimento rapido.
+// FolgaEntrada: distancia entre o gatilho e o limite da ordem de
+//   entrada (0 = executa so no preco do gatilho).
+// FolgaStop: o mesmo para a ordem stop de saida, para ela executar
+//   mesmo num movimento rapido.
 // Na automacao, uma estrategia OCO escolhida na aba Saida substitui
 //   as saidas deste codigo (crie uma de 700 / 700 para operar igual).
 // =============================================================
 input
   Alvo(700);
   Stop(700);
-  FolgaStop(100);     // folga do preco limite da ordem stop de saida
-  HoraZerar(1745);    // zera a mercado a partir deste candle
+  FolgaEntrada(0);         // folga do preco limite da ordem de entrada
+  FolgaStop(100);          // folga do preco limite da ordem stop de saida
+  HoraLimiteEntrada(1200); // a ordem de entrada fica armada ate este candle
+  HoraZerar(1745);         // zera a mercado a partir deste candle
   OperarCompra(true);
   OperarVenda(true);
   Segunda(true);
@@ -34,19 +41,53 @@ input
   Quinta(true);
   Sexta(true);
 var
-  vVwap, vEntrada, vStop, vAlvo : Float;
-  nDia                          : Integer;
-  bPrimeiroCandle, bDiaOk       : Boolean;
+  vVwap, vEntrada, vStop, vAlvo, vGatilho : Float;
+  vMaxDepois, vMinDepois                  : Float;
+  nDia, nPrimeiro, j                      : Integer;
+  bAchou, bDiaOk, bCompra, bVenda         : Boolean;
 begin
-  vVwap := VWAP(1);
-
-  // primeiro candle do dia: a data mudou em relacao ao candle anterior
-  bPrimeiroCandle := False;
-  if (CurrentBar > 0) then
+  // indice do primeiro candle do dia (0 = o candle que acabou de fechar)
+  nPrimeiro := 0;
+  bAchou := False;
+  while (not bAchou) do
     begin
-      if (Date <> Date[1]) then
-        bPrimeiroCandle := True;
+      if (nPrimeiro >= CurrentBar) then
+        bAchou := True
+      else if (Date[nPrimeiro + 1] <> Date) then
+        bAchou := True
+      else
+        nPrimeiro := nPrimeiro + 1;
     end;
+
+  // maxima e minima dos candles que vieram depois do primeiro
+  vMaxDepois := 0;
+  vMinDepois := 0;
+  if (nPrimeiro > 0) then
+    begin
+      for j := 0 to nPrimeiro - 1 do
+        begin
+          if (j = 0) or (High[j] > vMaxDepois) then
+            vMaxDepois := High[j];
+          if (j = 0) or (Low[j] < vMinDepois) then
+            vMinDepois := Low[j];
+        end;
+    end;
+
+  // lado do dia: fechamento do primeiro candle contra a VWAP dele
+  vVwap := VWAP(1)[nPrimeiro];
+  bCompra := False;
+  bVenda := False;
+  if (OperarCompra) and (Close[nPrimeiro] > vVwap) then
+    bCompra := True;
+  if (OperarVenda) and (Close[nPrimeiro] < vVwap) then
+    bVenda := True;
+
+  // o preco ja tocou o gatilho depois do primeiro candle: a ordem ja
+  // executou (ou o preco passou dela) e nao e armada de novo hoje
+  if (nPrimeiro > 0) and (vMaxDepois >= High[nPrimeiro]) then
+    bCompra := False;
+  if (nPrimeiro > 0) and (vMinDepois <= Low[nPrimeiro]) then
+    bVenda := False;
 
   nDia := DayOfWeek(Date);
   bDiaOk := False;
@@ -84,12 +125,19 @@ begin
         end;
     end;
 
-  // entrada: so no fechamento do primeiro candle do dia
-  if (not IsBought) and (not IsSold) and (bPrimeiroCandle) and (bDiaOk) and (Time < HoraZerar) then
+  // entrada: ordem stop na maxima (compra) ou na minima (venda) do
+  // primeiro candle, armada ate HoraLimiteEntrada
+  if (not IsBought) and (not IsSold) and (bDiaOk) and (Time < HoraLimiteEntrada) then
     begin
-      if (OperarCompra) and (Close > vVwap) then
-        BuyAtMarket
-      else if (OperarVenda) and (Close < vVwap) then
-        SellShortAtMarket;
+      if (bCompra) then
+        begin
+          vGatilho := High[nPrimeiro];
+          BuyStop(vGatilho, vGatilho + FolgaEntrada);
+        end
+      else if (bVenda) then
+        begin
+          vGatilho := Low[nPrimeiro];
+          SellShortStop(vGatilho, vGatilho - FolgaEntrada);
+        end;
     end;
 end;
