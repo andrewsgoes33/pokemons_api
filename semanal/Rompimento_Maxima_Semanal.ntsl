@@ -1,25 +1,27 @@
 // =============================================================
 // Rompimento da maxima do ultimo candle - grafico semanal
 //
-// Entrada: compra stop na MAXIMA do ultimo candle fechado, valida so
-//   durante o candle seguinte. Se nao romper, a ordem e cancelada e,
-//   quando esse candle fechar, vai para a maxima dele. Como ele nao
-//   rompeu a maxima anterior, a nova maxima e mais baixa: a entrada
-//   vai descendo semana a semana ate romper.
+// Entrada: compra stop EXATAMENTE na MAXIMA do ultimo candle fechado,
+//   valida so durante o candle seguinte. Se nao romper, a ordem e
+//   cancelada e, quando esse candle fechar, vai para a maxima dele.
+//   Como ele nao rompeu a maxima anterior, a nova maxima e mais baixa:
+//   a entrada vai descendo semana a semana ate romper.
 // Alvo:    venda limitada AlvoPct% acima do preco medio de entrada
 //          (BuyPrice).
-// Stop:    na MINIMA do candle rompido (o candle cuja maxima foi
-//          rompida), congelada no candle da entrada. Enquanto a entrada
-//          desce, o stop acompanha: e sempre a minima do candle de
-//          referencia da vez.
+// Stop:    EXATAMENTE na MINIMA do candle rompido (o candle cuja maxima
+//          foi rompida), congelada no candle da entrada. Enquanto a
+//          entrada desce, o stop acompanha: e sempre a minima do candle
+//          de referencia da vez.
 // So compra. Nao recompra no mesmo candle em que saiu.
+//
+// As ordens stop ficam com disparo e limite no mesmo preco (maxima e
+//   minima exatas). Se o preco abrir em gap alem delas, a ordem nao
+//   executa: na entrada, a semana fica sem operacao; no stop, o codigo
+//   sai a mercado assim que o preco estiver abaixo da minima.
 //
 // Deslocamento: 1 no semanal/diario, 0 no intradiario. No semanal o
 //   Profit roda o codigo enquanto o candle se forma, e o [1] faz a
 //   conta usar so o candle ja fechado.
-// FolgaEntradaPct / FolgaStopPct: distancia, em % do preco, entre o
-//   gatilho e o limite das ordens stop. 0 na entrada = so executa no
-//   preco da maxima (em gap de alta acima dele, nao entra).
 // nComprado guarda se o candle anterior terminou comprado (1) ou
 //   fora (0); o [1] le o valor do candle anterior.
 // Enquanto comprado, o grafico mostra a linha do stop (vermelha) e a
@@ -27,8 +29,6 @@
 // =============================================================
 input
   AlvoPct(8);          // alvo em % acima do preco de entrada
-  FolgaEntradaPct(0);  // folga do limite da ordem de entrada, em %
-  FolgaStopPct(1);     // folga do limite da ordem de stop, em %
   Deslocamento(1);     // 1 = semanal/diario | 0 = intradiario
 var
   vGatilho, vStopFixo, vAlvo : Float;
@@ -50,7 +50,7 @@ begin
           else
             begin
               SellToCoverLimit(vAlvo);
-              SellToCoverStop(vStopFixo, vStopFixo * (1 - FolgaStopPct / 100));
+              SellToCoverStop(vStopFixo, vStopFixo);
             end;
 
           Plot(vStopFixo);
@@ -66,7 +66,7 @@ begin
           if (nComprado[1] = 0) then
             begin
               vGatilho := High[Deslocamento];
-              BuyStop(vGatilho, vGatilho * (1 + FolgaEntradaPct / 100));
+              BuyStop(vGatilho, vGatilho);
             end;
           nComprado := 0;
         end;
