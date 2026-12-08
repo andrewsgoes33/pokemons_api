@@ -1,12 +1,17 @@
 // =============================================================
 // Rompimento da maxima do ultimo candle - grafico semanal
 //
-// Entrada: compra stop na MAXIMA do ultimo candle fechado. Se nao
-//   romper, a ordem passa para a maxima do candle seguinte.
+// Entrada: compra stop na MAXIMA do ultimo candle fechado, valida so
+//   durante o candle seguinte. Se nao romper, a ordem e cancelada e,
+//   quando esse candle fechar, vai para a maxima dele. Como ele nao
+//   rompeu a maxima anterior, a nova maxima e mais baixa: a entrada
+//   vai descendo semana a semana ate romper.
 // Alvo:    venda limitada AlvoPct% acima do preco medio de entrada
 //          (BuyPrice).
 // Stop:    na MINIMA do candle rompido (o candle cuja maxima foi
-//          rompida), congelada no candle da entrada.
+//          rompida), congelada no candle da entrada. Enquanto a entrada
+//          desce, o stop acompanha: e sempre a minima do candle de
+//          referencia da vez.
 // So compra. Nao recompra no mesmo candle em que saiu.
 //
 // Deslocamento: 1 no semanal/diario, 0 no intradiario. No semanal o
@@ -56,7 +61,8 @@ begin
         end
       else
         begin
-          // compra no rompimento da maxima do ultimo candle fechado
+          // compra no rompimento da maxima do ultimo candle fechado;
+          // nao rompeu, a ordem do proximo candle vai para a nova maxima
           if (nComprado[1] = 0) then
             begin
               vGatilho := High[Deslocamento];
