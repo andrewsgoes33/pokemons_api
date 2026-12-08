@@ -16,8 +16,11 @@
 //
 // As ordens stop ficam com disparo e limite no mesmo preco (maxima e
 //   minima exatas). Se o preco abrir em gap alem delas, a ordem nao
-//   executa: na entrada, a semana fica sem operacao; no stop, o codigo
-//   sai a mercado assim que o preco estiver abaixo da minima.
+//   executa: na entrada, a semana fica sem operacao; no stop, a partir
+//   do candle seguinte ao da entrada, o codigo sai a mercado se o preco
+//   ja estiver abaixo da minima. No proprio candle da entrada fica so a
+//   ordem stop, para o backtest registrar o stop no preco certo quando
+//   o candle rompe a maxima e a minima.
 //
 // Deslocamento: 1 no semanal/diario, 0 no intradiario. No semanal o
 //   Profit roda o codigo enquanto o candle se forma, e o [1] faz a
@@ -45,7 +48,7 @@ begin
             vStopFixo := vStopFixo[1];
           vAlvo := BuyPrice * (1 + AlvoPct / 100);
 
-          if (Close < vStopFixo) then
+          if (nComprado[1] = 1) and (Close < vStopFixo) then
             SellToCoverAtMarket
           else
             begin

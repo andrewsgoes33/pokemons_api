@@ -19,8 +19,11 @@
 // Nao entra de novo no mesmo candle em que saiu.
 //
 // As ordens stop ficam com disparo e limite no mesmo preco. Em gap
-//   alem do gatilho, a entrada nao executa; no stop, o codigo sai a
-//   mercado assim que o preco passar dele.
+//   alem do gatilho, a entrada nao executa; no stop, a partir do candle
+//   seguinte ao da entrada, o codigo sai a mercado se o preco ja estiver
+//   alem dele. No proprio candle da entrada fica so a ordem stop, para
+//   o backtest registrar o stop no preco certo quando o candle rompe
+//   os dois lados.
 // Deslocamento: 1 no semanal/diario, 0 no intradiario.
 // nPos guarda como o candle anterior terminou: 1 comprado, -1 vendido,
 //   0 fora; o [1] le o valor do candle anterior.
@@ -65,7 +68,7 @@ begin
             vStopFixo := vStopFixo[1];
           vAlvo := BuyPrice * (1 + AlvoPct / 100);
 
-          if (Close < vStopFixo) then
+          if (nPos[1] = 1) and (Close < vStopFixo) then
             SellToCoverAtMarket
           else
             begin
@@ -88,7 +91,7 @@ begin
             vStopFixo := vStopFixo[1];
           vAlvo := SellPrice * (1 - AlvoPct / 100);
 
-          if (Close > vStopFixo) then
+          if (nPos[1] = -1) and (Close > vStopFixo) then
             BuyToCoverAtMarket
           else
             begin
