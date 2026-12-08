@@ -1,0 +1,68 @@
+// =============================================================
+// Rompimento da maxima do ultimo candle - grafico semanal
+//
+// Entrada: compra stop na MAXIMA do ultimo candle fechado. Se nao
+//   romper, a ordem passa para a maxima do candle seguinte.
+// Alvo:    venda limitada AlvoPct% acima do preco medio de entrada
+//          (BuyPrice).
+// Stop:    na MINIMA do candle rompido (o candle cuja maxima foi
+//          rompida), congelada no candle da entrada.
+// So compra. Nao recompra no mesmo candle em que saiu.
+//
+// Deslocamento: 1 no semanal/diario, 0 no intradiario. No semanal o
+//   Profit roda o codigo enquanto o candle se forma, e o [1] faz a
+//   conta usar so o candle ja fechado.
+// FolgaEntradaPct / FolgaStopPct: distancia, em % do preco, entre o
+//   gatilho e o limite das ordens stop. 0 na entrada = so executa no
+//   preco da maxima (em gap de alta acima dele, nao entra).
+// nComprado guarda se o candle anterior terminou comprado (1) ou
+//   fora (0); o [1] le o valor do candle anterior.
+// Enquanto comprado, o grafico mostra a linha do stop (vermelha) e a
+//   do alvo (verde).
+// =============================================================
+input
+  AlvoPct(8);          // alvo em % acima do preco de entrada
+  FolgaEntradaPct(0);  // folga do limite da ordem de entrada, em %
+  FolgaStopPct(1);     // folga do limite da ordem de stop, em %
+  Deslocamento(1);     // 1 = semanal/diario | 0 = intradiario
+var
+  vGatilho, vStopFixo, vAlvo : Float;
+  nComprado                  : Integer;
+begin
+  if (CurrentBar >= 1) then
+    begin
+      if (IsBought) then
+        begin
+          // stop congelado na minima do candle rompido
+          if (nComprado[1] = 0) then
+            vStopFixo := Low[1]
+          else
+            vStopFixo := vStopFixo[1];
+          vAlvo := BuyPrice * (1 + AlvoPct / 100);
+
+          if (Close < vStopFixo) then
+            SellToCoverAtMarket
+          else
+            begin
+              SellToCoverLimit(vAlvo);
+              SellToCoverStop(vStopFixo, vStopFixo * (1 - FolgaStopPct / 100));
+            end;
+
+          Plot(vStopFixo);
+          Plot2(vAlvo);
+          SetPlotColor(1, clRed);
+          SetPlotColor(2, clLime);
+          nComprado := 1;
+        end
+      else
+        begin
+          // compra no rompimento da maxima do ultimo candle fechado
+          if (nComprado[1] = 0) then
+            begin
+              vGatilho := High[Deslocamento];
+              BuyStop(vGatilho, vGatilho * (1 + FolgaEntradaPct / 100));
+            end;
+          nComprado := 0;
+        end;
+    end;
+end;
