@@ -1,0 +1,125 @@
+// =============================================================
+// Rompimento do ultimo candle - compra e venda com filtro de 2 medias
+// Grafico semanal
+//
+// Filtro: fechamento do ultimo candle fechado contra as 2 medias.
+//   Acima das 2  -> procura COMPRA
+//   Abaixo das 2 -> procura VENDA
+//   Entre elas   -> nao arma nada
+// Compra: ordem stop EXATAMENTE na MAXIMA do ultimo candle fechado.
+//   Stop na MINIMA desse candle, alvo AlvoPct% acima da entrada.
+// Venda:  ordem stop EXATAMENTE na MINIMA do ultimo candle fechado.
+//   Stop na MAXIMA desse candle, alvo AlvoPct% abaixo da entrada.
+// A ordem vale so durante o candle seguinte. Nao rompeu: cancela e,
+//   quando esse candle fechar, vai para a maxima (compra) ou minima
+//   (venda) dele, se o filtro ainda deixar. A entrada de compra vai
+//   descendo e a de venda vai subindo, ate romper.
+// O stop fica congelado no candle da entrada, no extremo oposto do
+//   candle rompido. As saidas nao dependem das medias.
+// Nao entra de novo no mesmo candle em que saiu.
+//
+// As ordens stop ficam com disparo e limite no mesmo preco. Em gap
+//   alem do gatilho, a entrada nao executa; no stop, o codigo sai a
+//   mercado assim que o preco passar dele.
+// Deslocamento: 1 no semanal/diario, 0 no intradiario.
+// nPos guarda como o candle anterior terminou: 1 comprado, -1 vendido,
+//   0 fora; o [1] le o valor do candle anterior.
+// No grafico: media curta (azul), media longa (branca) e, enquanto
+//   posicionado, stop (vermelho) e alvo (verde).
+// =============================================================
+input
+  AlvoPct(8);          // alvo em % a favor, a partir do preco de entrada
+  PeriodoCurta(20);    // media curta
+  PeriodoLonga(50);    // media longa
+  TipoMedia(0);        // 0 = aritmetica | 1 = exponencial (vale para as 2)
+  OperarCompra(true);
+  OperarVenda(true);
+  Deslocamento(1);     // 1 = semanal/diario | 0 = intradiario
+var
+  vMCurta, vMLonga, vFech, vGatilho, vStopFixo, vAlvo : Float;
+  nPos                                               : Integer;
+begin
+  if (TipoMedia = 1) then
+    begin
+      vMCurta := MediaExp(PeriodoCurta, Close);
+      vMLonga := MediaExp(PeriodoLonga, Close);
+    end
+  else
+    begin
+      vMCurta := Media(PeriodoCurta, Close);
+      vMLonga := Media(PeriodoLonga, Close);
+    end;
+  Plot(vMCurta);
+  Plot2(vMLonga);
+  SetPlotColor(1, clAqua);
+  SetPlotColor(2, clWhite);
+
+  if (CurrentBar >= 1) then
+    begin
+      if (IsBought) then
+        begin
+          // stop congelado na minima do candle rompido
+          if (nPos[1] <> 1) then
+            vStopFixo := Low[1]
+          else
+            vStopFixo := vStopFixo[1];
+          vAlvo := BuyPrice * (1 + AlvoPct / 100);
+
+          if (Close < vStopFixo) then
+            SellToCoverAtMarket
+          else
+            begin
+              SellToCoverLimit(vAlvo);
+              SellToCoverStop(vStopFixo, vStopFixo);
+            end;
+
+          Plot3(vStopFixo);
+          Plot4(vAlvo);
+          SetPlotColor(3, clRed);
+          SetPlotColor(4, clLime);
+          nPos := 1;
+        end
+      else if (IsSold) then
+        begin
+          // stop congelado na maxima do candle rompido
+          if (nPos[1] <> -1) then
+            vStopFixo := High[1]
+          else
+            vStopFixo := vStopFixo[1];
+          vAlvo := SellPrice * (1 - AlvoPct / 100);
+
+          if (Close > vStopFixo) then
+            BuyToCoverAtMarket
+          else
+            begin
+              BuyToCoverLimit(vAlvo);
+              BuyToCoverStop(vStopFixo, vStopFixo);
+            end;
+
+          Plot3(vStopFixo);
+          Plot4(vAlvo);
+          SetPlotColor(3, clRed);
+          SetPlotColor(4, clLime);
+          nPos := -1;
+        end
+      else
+        begin
+          // fora: arma a ordem do lado que o filtro das medias deixar
+          if (nPos[1] = 0) and (CurrentBar >= PeriodoLonga) then
+            begin
+              vFech := Close[Deslocamento];
+              if (OperarCompra) and (vFech > vMCurta[Deslocamento]) and (vFech > vMLonga[Deslocamento]) then
+                begin
+                  vGatilho := High[Deslocamento];
+                  BuyStop(vGatilho, vGatilho);
+                end
+              else if (OperarVenda) and (vFech < vMCurta[Deslocamento]) and (vFech < vMLonga[Deslocamento]) then
+                begin
+                  vGatilho := Low[Deslocamento];
+                  SellShortStop(vGatilho, vGatilho);
+                end;
+            end;
+          nPos := 0;
+        end;
+    end;
+end;
