@@ -1,0 +1,89 @@
+// =============================================================
+// Estocastico lento com filtro de media exponencial - compra e venda
+//
+// Compra: preco acima da media e estocastico ABAIXO de NivelCompra
+//         -> compra a mercado.
+//         Comprado: sai a mercado quando o estocastico passa ACIMA
+//         de SaidaCompra.
+// Venda:  preco abaixo da media e estocastico ACIMA de NivelVenda
+//         -> venda a mercado.
+//         Vendido: sai a mercado quando o estocastico cai ABAIXO
+//         de SaidaVenda.
+// O filtro da media e os dias da semana valem so para a entrada; a
+//   saida e sempre pelo nivel do estocastico. Sem stop nem alvo fixo.
+//
+// SlowK(Periodo) = %K do estocastico lento nativo do Profit.
+// Deslocamento: 1 no diario/semanal, 0 no intradiario. No diario o
+//   Profit roda o codigo enquanto o candle se forma, e o [1] faz a
+//   conta usar so o candle ja fechado.
+// No painel da estrategia: estocastico (azul) e os niveis de entrada
+//   de compra (verde) e de venda (vermelho).
+// =============================================================
+input
+  PeriodoEstoc(14);      // periodo do estocastico lento
+  NivelCompra(20);       // compra com o estocastico ABAIXO deste nivel
+  SaidaCompra(80);       // comprado: sai com o estocastico ACIMA deste nivel
+  NivelVenda(80);        // vende com o estocastico ACIMA deste nivel
+  SaidaVenda(20);        // vendido: sai com o estocastico ABAIXO deste nivel
+  PeriodoMedia(144);     // media exponencial do filtro
+  UsarFiltroMedia(true); // false = ignora a media
+  OperarCompra(true);
+  OperarVenda(true);
+  Deslocamento(1);       // 1 = diario/semanal | 0 = intradiario
+  Segunda(true);
+  Terca(true);
+  Quarta(true);
+  Quinta(true);
+  Sexta(true);
+var
+  vK, vMedia, vFech                  : Float;
+  nDia                               : Integer;
+  bDiaOk, bFiltroCompra, bFiltroVenda : Boolean;
+begin
+  vK     := SlowK(PeriodoEstoc)[Deslocamento];
+  vMedia := MediaExp(PeriodoMedia, Close)[Deslocamento];
+  vFech  := Close[Deslocamento];
+
+  // filtro de tendencia pela media exponencial
+  bFiltroCompra := True;
+  bFiltroVenda  := True;
+  if (UsarFiltroMedia) then
+    begin
+      if (vFech <= vMedia) then bFiltroCompra := False;
+      if (vFech >= vMedia) then bFiltroVenda  := False;
+    end;
+
+  // dias da semana liberados para entrar
+  nDia := DayOfWeek(Date);
+  bDiaOk := False;
+  if (nDia = 1) and (Segunda) then bDiaOk := True;
+  if (nDia = 2) and (Terca)   then bDiaOk := True;
+  if (nDia = 3) and (Quarta)  then bDiaOk := True;
+  if (nDia = 4) and (Quinta)  then bDiaOk := True;
+  if (nDia = 5) and (Sexta)   then bDiaOk := True;
+
+  if (IsBought) then
+    begin
+      if (vK > SaidaCompra) then
+        SellToCoverAtMarket;
+    end
+  else if (IsSold) then
+    begin
+      if (vK < SaidaVenda) then
+        BuyToCoverAtMarket;
+    end
+  else if (bDiaOk) and (CurrentBar >= PeriodoMedia) then
+    begin
+      if (OperarCompra) and (bFiltroCompra) and (vK < NivelCompra) then
+        BuyAtMarket
+      else if (OperarVenda) and (bFiltroVenda) and (vK > NivelVenda) then
+        SellShortAtMarket;
+    end;
+
+  Plot(SlowK(PeriodoEstoc));
+  Plot2(NivelCompra);
+  Plot3(NivelVenda);
+  SetPlotColor(1, clAqua);
+  SetPlotColor(2, clLime);
+  SetPlotColor(3, clRed);
+end;
