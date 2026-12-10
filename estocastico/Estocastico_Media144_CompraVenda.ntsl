@@ -1,30 +1,36 @@
 // =============================================================
 // Estocastico lento com filtro de media exponencial - compra e venda
+// Entrada no cruzamento do %K com a media dele (%D)
 //
-// Compra: preco acima da media e estocastico ABAIXO de NivelCompra
-//         -> compra a mercado.
-//         Comprado: sai a mercado quando o estocastico passa ACIMA
-//         de SaidaCompra.
-// Venda:  preco abaixo da media e estocastico ACIMA de NivelVenda
-//         -> venda a mercado.
-//         Vendido: sai a mercado quando o estocastico cai ABAIXO
-//         de SaidaVenda.
+// Compra: preco acima da media exponencial, o %K CRUZA PARA CIMA a
+//         media dele (%D) e, no candle do cruzamento, o %K esta
+//         ABAIXO de NivelCompra -> compra a mercado.
+//         Comprado: sai a mercado quando o %K passa ACIMA de
+//         SaidaCompra.
+// Venda:  preco abaixo da media exponencial, o %K CRUZA PARA BAIXO o
+//         %D e, no candle do cruzamento, o %K esta ACIMA de
+//         NivelVenda -> venda a mercado.
+//         Vendido: sai a mercado quando o %K cai ABAIXO de SaidaVenda.
+// Cruzar para cima: no candle anterior %K <= %D e no candle do sinal
+//   %K > %D. Para baixo, o espelho.
 // O filtro da media e os dias da semana valem so para a entrada; a
-//   saida e sempre pelo nivel do estocastico. Sem stop nem alvo fixo.
+//   saida e sempre pelo nivel do %K. Sem stop nem alvo fixo.
 //
-// SlowK(Periodo) = %K do estocastico lento nativo do Profit.
+// %K = SlowK(PeriodoEstoc), estocastico lento nativo do Profit.
+// %D = media aritmetica de PeriodoSinal periodos do %K (padrao 3).
 // Deslocamento: 1 no diario/semanal, 0 no intradiario. No diario o
 //   Profit roda o codigo enquanto o candle se forma, e o [1] faz a
 //   conta usar so o candle ja fechado.
-// No painel da estrategia: estocastico (azul) e os niveis de entrada
-//   de compra (verde) e de venda (vermelho).
+// No painel da estrategia: %K (azul), %D (amarelo) e os niveis de
+//   entrada de compra (verde) e de venda (vermelho).
 // =============================================================
 input
   PeriodoEstoc(14);      // periodo do estocastico lento
-  NivelCompra(20);       // compra com o estocastico ABAIXO deste nivel
-  SaidaCompra(80);       // comprado: sai com o estocastico ACIMA deste nivel
-  NivelVenda(80);        // vende com o estocastico ACIMA deste nivel
-  SaidaVenda(20);        // vendido: sai com o estocastico ABAIXO deste nivel
+  PeriodoSinal(3);       // periodos da media do %K (o %D)
+  NivelCompra(20);       // compra: cruzamento para cima com o %K ABAIXO deste nivel
+  SaidaCompra(80);       // comprado: sai com o %K ACIMA deste nivel
+  NivelVenda(80);        // venda: cruzamento para baixo com o %K ACIMA deste nivel
+  SaidaVenda(20);        // vendido: sai com o %K ABAIXO deste nivel
   PeriodoMedia(144);     // media exponencial do filtro
   UsarFiltroMedia(true); // false = ignora a media
   OperarCompra(true);
@@ -36,54 +42,83 @@ input
   Quinta(true);
   Sexta(true);
 var
-  vK, vMedia, vFech                  : Float;
-  nDia                               : Integer;
-  bDiaOk, bFiltroCompra, bFiltroVenda : Boolean;
+  vKAtual, vDAtual, vSoma                 : Float;
+  vK, vD, vKAnt, vDAnt, vMedia, vFech     : Float;
+  nDia, j                                 : Integer;
+  bDiaOk, bFiltroCompra, bFiltroVenda     : Boolean;
+  bCruzouCima, bCruzouBaixo               : Boolean;
 begin
-  vK     := SlowK(PeriodoEstoc)[Deslocamento];
-  vMedia := MediaExp(PeriodoMedia, Close)[Deslocamento];
-  vFech  := Close[Deslocamento];
-
-  // filtro de tendencia pela media exponencial
-  bFiltroCompra := True;
-  bFiltroVenda  := True;
-  if (UsarFiltroMedia) then
+  // %K e a media dele (%D)
+  vKAtual := SlowK(PeriodoEstoc);
+  vDAtual := vKAtual;
+  if (CurrentBar >= PeriodoSinal) then
     begin
-      if (vFech <= vMedia) then bFiltroCompra := False;
-      if (vFech >= vMedia) then bFiltroVenda  := False;
+      vSoma := 0;
+      for j := 0 to PeriodoSinal - 1 do
+        vSoma := vSoma + vKAtual[j];
+      vDAtual := vSoma / PeriodoSinal;
     end;
 
-  // dias da semana liberados para entrar
-  nDia := DayOfWeek(Date);
-  bDiaOk := False;
-  if (nDia = 1) and (Segunda) then bDiaOk := True;
-  if (nDia = 2) and (Terca)   then bDiaOk := True;
-  if (nDia = 3) and (Quarta)  then bDiaOk := True;
-  if (nDia = 4) and (Quinta)  then bDiaOk := True;
-  if (nDia = 5) and (Sexta)   then bDiaOk := True;
+  if (CurrentBar > PeriodoMedia + PeriodoSinal + 2) then
+    begin
+      vK     := vKAtual[Deslocamento];
+      vD     := vDAtual[Deslocamento];
+      vKAnt  := vKAtual[Deslocamento + 1];
+      vDAnt  := vDAtual[Deslocamento + 1];
+      vMedia := MediaExp(PeriodoMedia, Close)[Deslocamento];
+      vFech  := Close[Deslocamento];
 
-  if (IsBought) then
-    begin
-      if (vK > SaidaCompra) then
-        SellToCoverAtMarket;
-    end
-  else if (IsSold) then
-    begin
-      if (vK < SaidaVenda) then
-        BuyToCoverAtMarket;
-    end
-  else if (bDiaOk) and (CurrentBar >= PeriodoMedia) then
-    begin
-      if (OperarCompra) and (bFiltroCompra) and (vK < NivelCompra) then
-        BuyAtMarket
-      else if (OperarVenda) and (bFiltroVenda) and (vK > NivelVenda) then
-        SellShortAtMarket;
+      // cruzamentos do %K com o %D
+      bCruzouCima := False;
+      if (vKAnt <= vDAnt) and (vK > vD) then
+        bCruzouCima := True;
+      bCruzouBaixo := False;
+      if (vKAnt >= vDAnt) and (vK < vD) then
+        bCruzouBaixo := True;
+
+      // filtro de tendencia pela media exponencial
+      bFiltroCompra := True;
+      bFiltroVenda  := True;
+      if (UsarFiltroMedia) then
+        begin
+          if (vFech <= vMedia) then bFiltroCompra := False;
+          if (vFech >= vMedia) then bFiltroVenda  := False;
+        end;
+
+      // dias da semana liberados para entrar
+      nDia := DayOfWeek(Date);
+      bDiaOk := False;
+      if (nDia = 1) and (Segunda) then bDiaOk := True;
+      if (nDia = 2) and (Terca)   then bDiaOk := True;
+      if (nDia = 3) and (Quarta)  then bDiaOk := True;
+      if (nDia = 4) and (Quinta)  then bDiaOk := True;
+      if (nDia = 5) and (Sexta)   then bDiaOk := True;
+
+      if (IsBought) then
+        begin
+          if (vK > SaidaCompra) then
+            SellToCoverAtMarket;
+        end
+      else if (IsSold) then
+        begin
+          if (vK < SaidaVenda) then
+            BuyToCoverAtMarket;
+        end
+      else if (bDiaOk) then
+        begin
+          if (OperarCompra) and (bFiltroCompra) and (bCruzouCima) and (vK < NivelCompra) then
+            BuyAtMarket
+          else if (OperarVenda) and (bFiltroVenda) and (bCruzouBaixo) and (vK > NivelVenda) then
+            SellShortAtMarket;
+        end;
     end;
 
-  Plot(SlowK(PeriodoEstoc));
-  Plot2(NivelCompra);
-  Plot3(NivelVenda);
+  Plot(vKAtual);
+  Plot2(vDAtual);
+  Plot3(NivelCompra);
+  Plot4(NivelVenda);
   SetPlotColor(1, clAqua);
-  SetPlotColor(2, clLime);
-  SetPlotColor(3, clRed);
+  SetPlotColor(2, clYellow);
+  SetPlotColor(3, clLime);
+  SetPlotColor(4, clRed);
 end;
