@@ -1,0 +1,227 @@
+// =============================================================
+// Afastamento Medio - reversao a media (compra e venda)
+//
+// Afastamento = distancia do fechamento ate a media, em % da media:
+//   100 x (Fechamento / Media - 1). Negativo = preco abaixo da media.
+// Limites de "esticado" (ModoLimite):
+//   1 = desvios-padrao do proprio afastamento nos ultimos
+//       PeriodoDesvio candles (media do afastamento +/- LimiteDesvios
+//       desvios). Se adapta a volatilidade, ao ativo e ao tempo grafico.
+//   0 = % fixo: -LimitePct (compra) e +LimitePct (venda).
+// Gatilho (TipoGatilho):
+//   1 = virada: o afastamento estava ALEM do limite no candle anterior
+//       e volta para DENTRO no candle do sinal (nao pega faca caindo)
+//   0 = basta o afastamento passar do limite
+// COMPRA: afastamento esticado para BAIXO; VENDA: esticado para CIMA.
+//   Entrada a mercado no candle seguinte.
+// Saidas:
+//   alvo = ordem limite NA MEDIA (a volta a media), com SairNaMedia
+//   stop = menor minima (compra) ou maior maxima (venda) dos ultimos
+//          BarrasStop candles ate o sinal, congelado na entrada
+//   tempo = sai a mercado apos BarrasMax candles (0 = sem limite)
+// No candle da entrada ficam so as ordens limite/stop (o alvo so se a
+//   media estiver a favor do preco de entrada); as saidas a mercado
+//   valem a partir do candle seguinte.
+// Filtro opcional de tendencia: compra so acima e venda so abaixo da
+//   media de PeriodoTendencia.
+// UsarHorario = true (intradiario): entradas de HoraInicio a HoraFim e
+//   zeragem em HoraZerar. Deslocamento: 0 intradiario, 1 diario/semanal.
+// No painel: afastamento (branco), limite de compra (verde), limite de
+//   venda (vermelho) e o zero (cinza).
+// nPos guarda como o candle anterior terminou: 1 comprado, -1 vendido,
+//   0 fora; o [1] le o valor do candle anterior.
+// =============================================================
+input
+  PeriodoMedia(20);          // media do afastamento
+  TipoMedia(0);              // 0 = aritmetica | 1 = exponencial
+  ModoLimite(1);             // 1 = desvios-padrao | 0 = % fixo
+  LimiteDesvios(2);          // desvios-padrao para considerar esticado
+  PeriodoDesvio(100);        // candles para medir o desvio do afastamento
+  LimitePct(1);              // limite em % (com ModoLimite = 0)
+  TipoGatilho(1);            // 1 = virada para dentro do limite | 0 = passou do limite
+  SairNaMedia(true);         // alvo = ordem limite na media
+  BarrasStop(5);             // candles para o stop (fundo / topo recente)
+  BarrasMax(20);             // sai a mercado apos N candles (0 = sem limite)
+  UsarFiltroTendencia(false);
+  PeriodoTendencia(200);     // media do filtro de tendencia
+  OperarCompra(true);
+  OperarVenda(true);
+  UsarHorario(true);         // true = intradiario | false = diario/semanal
+  HoraInicio(900);           // primeira entrada a partir deste candle
+  HoraFim(1730);             // sem novas entradas a partir deste candle
+  HoraZerar(1745);           // zera a mercado a partir deste candle
+  Deslocamento(0);           // 0 = intradiario | 1 = diario/semanal
+  Segunda(true);
+  Terca(true);
+  Quarta(true);
+  Quinta(true);
+  Sexta(true);
+var
+  vMedia, vAfast, vSoma, vSoma2, vMediaAf, vVar  : Float;
+  vLimInf, vLimSup, vMediaTend, vFech            : Float;
+  vAlvo, vStopFixo                               : Float;
+  nPos, nBarras, nDia, j                         : Integer;
+  bPronto, bDiaOk, bHorarioOk                    : Boolean;
+  bTendCompra, bTendVenda                        : Boolean;
+  bSinalCompra, bSinalVenda                      : Boolean;
+begin
+  // afastamento do candle atual, em % da media
+  if (TipoMedia = 1) then
+    vMedia := MediaExp(PeriodoMedia, Close)
+  else
+    vMedia := Media(PeriodoMedia, Close);
+  vAfast := 0;
+  if (vMedia > 0) then
+    vAfast := 100 * (Close / vMedia - 1);
+
+  // limites de "esticado"
+  if (ModoLimite = 1) then
+    begin
+      vLimInf := 0;
+      vLimSup := 0;
+      if (CurrentBar >= PeriodoMedia + PeriodoDesvio) then
+        begin
+          vSoma := 0;
+          vSoma2 := 0;
+          for j := 0 to PeriodoDesvio - 1 do
+            begin
+              vSoma  := vSoma + vAfast[j];
+              vSoma2 := vSoma2 + vAfast[j] * vAfast[j];
+            end;
+          vMediaAf := vSoma / PeriodoDesvio;
+          vVar := vSoma2 / PeriodoDesvio - vMediaAf * vMediaAf;
+          if (vVar < 0) then
+            vVar := 0;
+          vLimInf := vMediaAf - LimiteDesvios * Sqrt(vVar);
+          vLimSup := vMediaAf + LimiteDesvios * Sqrt(vVar);
+        end;
+    end
+  else
+    begin
+      vLimInf := -LimitePct;
+      vLimSup := LimitePct;
+    end;
+
+  Plot(vAfast);
+  Plot2(vLimInf);
+  Plot3(vLimSup);
+  Plot4(0);
+  SetPlotColor(1, clWhite);
+  SetPlotColor(2, clLime);
+  SetPlotColor(3, clRed);
+  SetPlotColor(4, clGray);
+
+  bPronto := False;
+  if (CurrentBar > PeriodoMedia + PeriodoDesvio + Deslocamento + 2) and
+     (CurrentBar > BarrasStop + Deslocamento + 2) and
+     ((not UsarFiltroTendencia) or (CurrentBar > PeriodoTendencia + Deslocamento + 1)) then
+    bPronto := True;
+
+  // sinais no candle fechado
+  bSinalCompra := False;
+  bSinalVenda  := False;
+  bTendCompra  := True;
+  bTendVenda   := True;
+  if (bPronto) then
+    begin
+      if (TipoGatilho = 1) then
+        begin
+          if (vAfast[Deslocamento + 1] < vLimInf[Deslocamento + 1]) and
+             (vAfast[Deslocamento] >= vLimInf[Deslocamento]) then
+            bSinalCompra := True;
+          if (vAfast[Deslocamento + 1] > vLimSup[Deslocamento + 1]) and
+             (vAfast[Deslocamento] <= vLimSup[Deslocamento]) then
+            bSinalVenda := True;
+        end
+      else
+        begin
+          if (vAfast[Deslocamento] < vLimInf[Deslocamento]) then
+            bSinalCompra := True;
+          if (vAfast[Deslocamento] > vLimSup[Deslocamento]) then
+            bSinalVenda := True;
+        end;
+
+      if (UsarFiltroTendencia) then
+        begin
+          vMediaTend := Media(PeriodoTendencia, Close)[Deslocamento];
+          vFech := Close[Deslocamento];
+          if (vFech <= vMediaTend) then bTendCompra := False;
+          if (vFech >= vMediaTend) then bTendVenda  := False;
+        end;
+    end;
+
+  // dias da semana e janela de horario
+  nDia := DayOfWeek(Date);
+  bDiaOk := False;
+  if (nDia = 1) and (Segunda) then bDiaOk := True;
+  if (nDia = 2) and (Terca)   then bDiaOk := True;
+  if (nDia = 3) and (Quarta)  then bDiaOk := True;
+  if (nDia = 4) and (Quinta)  then bDiaOk := True;
+  if (nDia = 5) and (Sexta)   then bDiaOk := True;
+  bHorarioOk := bDiaOk;
+  if (UsarHorario) and ((Time < HoraInicio) or (Time >= HoraFim)) then
+    bHorarioOk := False;
+
+  if (IsBought) then
+    begin
+      if (nPos[1] <> 1) then
+        begin
+          nBarras := 0;
+          vStopFixo := Lowest(Low, BarrasStop)[1];
+        end
+      else
+        begin
+          nBarras := nBarras[1] + 1;
+          vStopFixo := vStopFixo[1];
+        end;
+      vAlvo := vMedia[Deslocamento];
+
+      if ((UsarHorario) and (Time >= HoraZerar)) or
+         ((nPos[1] = 1) and ((Close < vStopFixo) or ((BarrasMax > 0) and (nBarras >= BarrasMax)))) then
+        SellToCoverAtMarket
+      else
+        begin
+          if (SairNaMedia) and ((nPos[1] = 1) or (vAlvo > BuyPrice)) then
+            SellToCoverLimit(vAlvo);
+          SellToCoverStop(vStopFixo, vStopFixo);
+        end;
+      nPos := 1;
+    end
+  else if (IsSold) then
+    begin
+      if (nPos[1] <> -1) then
+        begin
+          nBarras := 0;
+          vStopFixo := Highest(High, BarrasStop)[1];
+        end
+      else
+        begin
+          nBarras := nBarras[1] + 1;
+          vStopFixo := vStopFixo[1];
+        end;
+      vAlvo := vMedia[Deslocamento];
+
+      if ((UsarHorario) and (Time >= HoraZerar)) or
+         ((nPos[1] = -1) and ((Close > vStopFixo) or ((BarrasMax > 0) and (nBarras >= BarrasMax)))) then
+        BuyToCoverAtMarket
+      else
+        begin
+          if (SairNaMedia) and ((nPos[1] = -1) or (vAlvo < SellPrice)) then
+            BuyToCoverLimit(vAlvo);
+          BuyToCoverStop(vStopFixo, vStopFixo);
+        end;
+      nPos := -1;
+    end
+  else
+    begin
+      nBarras := 0;
+      if (nPos[1] = 0) and (bPronto) and (bHorarioOk) then
+        begin
+          if (OperarCompra) and (bTendCompra) and (bSinalCompra) then
+            BuyAtMarket
+          else if (OperarVenda) and (bTendVenda) and (bSinalVenda) then
+            SellShortAtMarket;
+        end;
+      nPos := 0;
+    end;
+end;
