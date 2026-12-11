@@ -1,0 +1,196 @@
+// =============================================================
+// HiLo Activator - compra e venda na virada do HiLo
+//
+// HiLo: o fechamento acima da media das maximas dos N candles
+//   anteriores vira o HiLo para COMPRA; abaixo da media das minimas,
+//   vira para VENDA; entre as duas medias, mantem o lado. Linha do
+//   HiLo: media das minimas quando comprado, das maximas quando vendido.
+//
+// Entrada (TipoEntrada), uma operacao por virada:
+//   1 = ordem stop EXATAMENTE na maxima (compra) ou minima (venda) do
+//       candle que virou o HiLo; fica armada enquanto o HiLo seguir do
+//       mesmo lado e o ciclo ainda nao tiver sido operado
+//   0 = a mercado no candle seguinte a virada
+// Stop (TipoStop):
+//   0 = linha do HiLo: acompanha a media das minimas (compra) ou das
+//       maximas (venda)
+//   1 = extremo oposto do candle que virou o HiLo, fixo
+// Saida tambem a mercado quando o HiLo vira contra. Depois de sair, a
+//   entrada do lado novo segue a mesma regra (virada = ciclo novo).
+// No candle da entrada fica so a ordem stop (o backtest registra o
+//   stop no preco certo se o candle romper os dois lados); a saida a
+//   mercado por virada ou gap vale a partir do candle seguinte.
+//
+// Filtros opcionais: media exponencial (compra so acima, venda so
+//   abaixo), dias da semana e, no intradiario (UsarHorario = true),
+//   janela de entradas de HoraInicio a HoraFim com zeragem em HoraZerar.
+// Deslocamento: 0 no intradiario, 1 no diario/semanal (UsarHorario =
+//   false). Pinta os candles de verde com o HiLo comprado e de vermelho
+//   com o HiLo vendido.
+// nPos guarda como o candle anterior terminou: 1 comprado, -1 vendido,
+//   0 fora. nCiclo conta as viradas e nCicloOperado guarda o ultimo
+//   ciclo operado; o [1] le o valor do candle anterior.
+// =============================================================
+input
+  PeriodoHiLo(8);          // periodo do HiLo
+  TipoEntrada(1);          // 1 = rompimento do candle da virada | 0 = a mercado
+  TipoStop(0);             // 0 = linha do HiLo | 1 = extremo do candle da virada
+  UsarFiltroMedia(false);  // true = compra so acima e venda so abaixo da media
+  PeriodoMedia(200);       // media exponencial do filtro
+  OperarCompra(true);
+  OperarVenda(true);
+  UsarHorario(true);       // true = intradiario | false = diario/semanal
+  HoraInicio(900);         // primeira entrada a partir deste candle
+  HoraFim(1730);           // sem novas entradas a partir deste candle
+  HoraZerar(1745);         // zera a mercado a partir deste candle
+  Deslocamento(0);         // 0 = intradiario | 1 = diario/semanal
+  Segunda(true);
+  Terca(true);
+  Quarta(true);
+  Quinta(true);
+  Sexta(true);
+var
+  vMediaMax, vMediaMin                       : Float;
+  vMaxViradaC, vMinViradaC                   : Float;
+  vMaxViradaV, vMinViradaV                   : Float;
+  vGatilho, vStop, vMedia, vFech             : Float;
+  nTend, nCiclo, nCicloOperado, nPos, nDia   : Integer;
+  bDiaOk, bHorarioOk                         : Boolean;
+  bFiltroCompra, bFiltroVenda, bCicloLivre   : Boolean;
+begin
+  if (CurrentBar > PeriodoHiLo) then
+    begin
+      // HiLo do candle atual
+      vMediaMax := Media(PeriodoHiLo, High)[1];
+      vMediaMin := Media(PeriodoHiLo, Low)[1];
+      nTend := nTend[1];
+      if (Close > vMediaMax) then
+        nTend := 1
+      else if (Close < vMediaMin) then
+        nTend := -1;
+
+      // ciclo atual e extremos do candle que virou o HiLo
+      nCiclo      := nCiclo[1];
+      vMaxViradaC := vMaxViradaC[1];
+      vMinViradaC := vMinViradaC[1];
+      vMaxViradaV := vMaxViradaV[1];
+      vMinViradaV := vMinViradaV[1];
+      if (nTend <> nTend[1]) then
+        begin
+          nCiclo := nCiclo + 1;
+          if (nTend = 1) then
+            begin
+              vMaxViradaC := High;
+              vMinViradaC := Low;
+            end
+          else
+            begin
+              vMaxViradaV := High;
+              vMinViradaV := Low;
+            end;
+        end;
+
+      if (nTend = 1) then
+        PaintBar(clGreen)
+      else if (nTend = -1) then
+        PaintBar(clRed);
+    end;
+
+  if (CurrentBar > PeriodoHiLo + Deslocamento + 2) and
+     ((not UsarFiltroMedia) or (CurrentBar > PeriodoMedia + Deslocamento + 1)) then
+    begin
+      // filtro da media exponencial
+      vFech := Close[Deslocamento];
+      bFiltroCompra := True;
+      bFiltroVenda  := True;
+      if (UsarFiltroMedia) then
+        begin
+          vMedia := MediaExp(PeriodoMedia, Close)[Deslocamento];
+          if (vFech <= vMedia) then bFiltroCompra := False;
+          if (vFech >= vMedia) then bFiltroVenda  := False;
+        end;
+
+      // dias da semana e janela de horario
+      nDia := DayOfWeek(Date);
+      bDiaOk := False;
+      if (nDia = 1) and (Segunda) then bDiaOk := True;
+      if (nDia = 2) and (Terca)   then bDiaOk := True;
+      if (nDia = 3) and (Quarta)  then bDiaOk := True;
+      if (nDia = 4) and (Quinta)  then bDiaOk := True;
+      if (nDia = 5) and (Sexta)   then bDiaOk := True;
+      bHorarioOk := bDiaOk;
+      if (UsarHorario) and ((Time < HoraInicio) or (Time >= HoraFim)) then
+        bHorarioOk := False;
+
+      if (IsBought) then
+        begin
+          if (nPos[1] <> 1) then
+            nCicloOperado := nCiclo[1]
+          else
+            nCicloOperado := nCicloOperado[1];
+
+          if (TipoStop = 1) then
+            vStop := vMinViradaC[Deslocamento]
+          else
+            vStop := vMediaMin[Deslocamento];
+
+          if ((UsarHorario) and (Time >= HoraZerar)) or
+             ((nPos[1] = 1) and ((nTend[Deslocamento] = -1) or (Close < vStop))) then
+            SellToCoverAtMarket
+          else
+            SellToCoverStop(vStop, vStop);
+          nPos := 1;
+        end
+      else if (IsSold) then
+        begin
+          if (nPos[1] <> -1) then
+            nCicloOperado := nCiclo[1]
+          else
+            nCicloOperado := nCicloOperado[1];
+
+          if (TipoStop = 1) then
+            vStop := vMaxViradaV[Deslocamento]
+          else
+            vStop := vMediaMax[Deslocamento];
+
+          if ((UsarHorario) and (Time >= HoraZerar)) or
+             ((nPos[1] = -1) and ((nTend[Deslocamento] = 1) or (Close > vStop))) then
+            BuyToCoverAtMarket
+          else
+            BuyToCoverStop(vStop, vStop);
+          nPos := -1;
+        end
+      else
+        begin
+          nCicloOperado := nCicloOperado[1];
+          bCicloLivre := False;
+          if (nCicloOperado <> nCiclo[Deslocamento]) then
+            bCicloLivre := True;
+
+          if (bHorarioOk) and (bCicloLivre) then
+            begin
+              if (OperarCompra) and (bFiltroCompra) and (nTend[Deslocamento] = 1) then
+                begin
+                  if (TipoEntrada = 0) then
+                    BuyAtMarket
+                  else
+                    begin
+                      vGatilho := vMaxViradaC[Deslocamento];
+                      BuyStop(vGatilho, vGatilho);
+                    end;
+                end
+              else if (OperarVenda) and (bFiltroVenda) and (nTend[Deslocamento] = -1) then
+                begin
+                  if (TipoEntrada = 0) then
+                    SellShortAtMarket
+                  else
+                    begin
+                      vGatilho := vMinViradaV[Deslocamento];
+                      SellShortStop(vGatilho, vGatilho);
+                    end;
+                end;
+            end;
+          nPos := 0;
+        end;
+    end;
+end;
