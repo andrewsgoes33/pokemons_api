@@ -16,18 +16,26 @@
 //   1 = %K subindo (alta) / caindo (baixa) em relacao ao bloco anterior
 // UsarMaiorFechado: true = so olha blocos ja fechados | false = inclui
 //   o bloco em formacao, como o grafico maior aparece ao vivo.
+// Zona do tempo maior (UsarZonaMaior): so entra com o %K do tempo maior
+//   ENTRE ZonaMaiorMin e ZonaMaiorMax (20 e 80), ou seja, com espaco
+//   para andar: compra com ele subindo no meio da faixa, venda com ele
+//   descendo no meio da faixa. Acima de 80 nao compra e abaixo de 20
+//   nao vende.
 //
-// COMPRA: tempo maior em alta e o estocastico lento do tempo menor
-//   CRUZA PARA CIMA o NivelCompra (estava abaixo de 20 e passa de 20).
-// VENDA:  tempo maior em baixa e o estocastico do tempo menor CRUZA
-//   PARA BAIXO o NivelVenda (estava acima de 80 e passa abaixo de 80).
+// COMPRA: contexto de compra no tempo maior e o estocastico lento do
+//   tempo menor CRUZA PARA CIMA o NivelCompra (estava abaixo de 20 e
+//   passa de 20).
+// VENDA:  contexto de venda no tempo maior e o estocastico do tempo
+//   menor CRUZA PARA BAIXO o NivelVenda (estava acima de 80 e passa
+//   abaixo de 80).
 // Entrada (TipoEntrada): 0 = a mercado no candle seguinte | 1 = ordem
 //   stop na maxima (compra) ou minima (venda) do candle do sinal,
 //   valida so no candle seguinte.
 // Stop: menor minima (compra) ou maior maxima (venda) dos ultimos
 //   BarrasStop candles ate o sinal, congelado na entrada.
 // Alvo: MultiploAlvo x o risco. Com SairNaViradaMaior, sai a mercado
-//   quando o tempo maior vira contra. Zeragem em HoraZerar.
+//   quando o tempo maior vira contra (em qualquer zona). Zeragem em
+//   HoraZerar.
 // No candle da entrada fica so a ordem stop; as saidas a mercado
 //   valem a partir do candle seguinte.
 //
@@ -44,6 +52,9 @@ input
   PeriodoMaior(8);           // estocastico lento do tempo maior
   ModoMaior(1);              // 1 = %K subindo/caindo | 0 = %K acima/abaixo do %D
   UsarMaiorFechado(false);   // true = so blocos maiores fechados
+  UsarZonaMaior(true);       // true = so entra com o %K maior entre as zonas
+  ZonaMaiorMin(20);          // abaixo disto o tempo maior esta sobrevendido
+  ZonaMaiorMax(80);          // acima disto o tempo maior esta sobrecomprado
   PeriodoMenor(8);           // estocastico lento do tempo menor
   NivelCompra(20);           // compra quando o %K menor cruza este nivel para cima
   NivelVenda(80);            // venda quando o %K menor cruza este nivel para baixo
@@ -69,6 +80,7 @@ var
   vStopFixo, vAlvo, vRisco                    : Float;
   nBloco, nCandleBloco, k, nPos, nDia         : Integer;
   bFim, bMaiorAlta, bMaiorBaixa               : Boolean;
+  bContextoCompra, bContextoVenda             : Boolean;
   bSinalCompra, bSinalVenda, bPronto          : Boolean;
   bDiaOk, bHorarioOk                          : Boolean;
 begin
@@ -190,12 +202,22 @@ begin
           if (vKRef < vDRef) then bMaiorBaixa := True;
         end;
 
+      // contexto para entrar: direcao do tempo maior e, com a zona
+      // ligada, o %K maior entre ZonaMaiorMin e ZonaMaiorMax
+      bContextoCompra := bMaiorAlta;
+      bContextoVenda  := bMaiorBaixa;
+      if (UsarZonaMaior) and ((vKRef <= ZonaMaiorMin) or (vKRef >= ZonaMaiorMax)) then
+        begin
+          bContextoCompra := False;
+          bContextoVenda  := False;
+        end;
+
       // gatilho no tempo menor
       bSinalCompra := False;
-      if (bMaiorAlta) and (vKMenor[1] <= NivelCompra) and (vKMenor > NivelCompra) then
+      if (bContextoCompra) and (vKMenor[1] <= NivelCompra) and (vKMenor > NivelCompra) then
         bSinalCompra := True;
       bSinalVenda := False;
-      if (bMaiorBaixa) and (vKMenor[1] >= NivelVenda) and (vKMenor < NivelVenda) then
+      if (bContextoVenda) and (vKMenor[1] >= NivelVenda) and (vKMenor < NivelVenda) then
         bSinalVenda := True;
 
       // dias da semana e janela de horario
