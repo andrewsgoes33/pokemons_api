@@ -1,0 +1,195 @@
+// =============================================================
+// Caixa de Darvas - versao simples (compra e venda)
+//
+// Caixa: topo = maxima que os BarrasConfirma candles seguintes nao
+//   superam; fundo = depois do topo, a menor minima que fica
+//   BarrasConfirma candles sem ser perdida (sem o topo ser rompido).
+// Entrada: ordem stop EXATAMENTE no topo (compra) ou no fundo (venda)
+//   da caixa pronta. Com PeriodoTendencia > 0, so compra acima e so
+//   vende abaixo dessa media (0 = sem filtro, os dois lados armados).
+// Saida: stop no outro lado da caixa. Cada nova caixa que se forma
+//   depois da entrada sobe o stop para o fundo dela (compra) ou desce
+//   para o topo dela (venda). Sem alvo: o lucro corre ate o stop.
+// Automatico: no intradiario zera no fim do pregao de cada ativo
+//   (penultimo candle do pregao anterior); no diario/semanal usa so
+//   candles fechados.
+// No painel: topo (verde) e fundo (vermelho) da ultima caixa.
+// =============================================================
+input
+  BarrasConfirma(3);         // candles para confirmar topo e fundo da caixa
+  PeriodoTendencia(50);      // filtro de media (0 = sem filtro)
+  OperarCompra(true);
+  OperarVenda(true);
+  Segunda(true);
+  Terca(true);
+  Quarta(true);
+  Quinta(true);
+  Sexta(true);
+var
+  vTopo, vFundo, vMinCaixa, vTopoOk, vFundoOk : Float;
+  vStop, vMediaTend                           : Float;
+  nEstado, nIdadeMin, nCaixa, nCaixaEntrada   : Integer;
+  nPos, nDia, nIntra, nD, nHoraZerar          : Integer;
+  bDiaOk, bCompraOk, bVendaOk, bZerar         : Boolean;
+begin
+  // intradiario se dois candles seguidos tem a mesma data
+  nIntra := nIntra[1];
+  if (CurrentBar >= 1) then
+    begin
+      if (Date = Date[1]) then
+        nIntra := 1;
+    end;
+  nD := 1;
+  if (nIntra = 1) then
+    nD := 0;
+
+  // intradiario: horario do penultimo candle do pregao anterior
+  nHoraZerar := nHoraZerar[1];
+  if (CurrentBar >= 3) then
+    begin
+      if (Date <> Date[1]) and (Date[1] = Date[2]) then
+        nHoraZerar := Time[2];
+    end;
+  bZerar := False;
+  if (nIntra = 1) and (nHoraZerar > 0) and (Time >= nHoraZerar) then
+    bZerar := True;
+
+  // caixa de Darvas
+  nEstado   := nEstado[1];
+  vTopo     := vTopo[1];
+  vFundo    := vFundo[1];
+  vMinCaixa := vMinCaixa[1];
+  nIdadeMin := nIdadeMin[1];
+  vTopoOk   := vTopoOk[1];
+  vFundoOk  := vFundoOk[1];
+  nCaixa    := nCaixa[1];
+  if (CurrentBar > BarrasConfirma + nD + 2) then
+    begin
+      if (nEstado = 0) then
+        begin
+          if (High[nD + BarrasConfirma] >= Highest(High, BarrasConfirma)[nD]) and
+             (High[nD + BarrasConfirma] > High[nD + BarrasConfirma + 1]) then
+            begin
+              vTopo := High[nD + BarrasConfirma];
+              vMinCaixa := Lowest(Low, BarrasConfirma + 1)[nD];
+              nIdadeMin := 0;
+              nEstado := 1;
+            end;
+        end
+      else if (nEstado = 1) then
+        begin
+          if (High[nD] > vTopo) then
+            nEstado := 0
+          else
+            begin
+              if (Low[nD] < vMinCaixa) then
+                begin
+                  vMinCaixa := Low[nD];
+                  nIdadeMin := 0;
+                end
+              else
+                nIdadeMin := nIdadeMin + 1;
+              if (nIdadeMin >= BarrasConfirma) then
+                begin
+                  vFundo := vMinCaixa;
+                  vTopoOk := vTopo;
+                  vFundoOk := vFundo;
+                  nCaixa := nCaixa + 1;
+                  nEstado := 2;
+                end;
+            end;
+        end
+      else
+        begin
+          if (Close[nD] > vTopo) or (Close[nD] < vFundo) then
+            nEstado := 0;
+        end;
+    end;
+
+  if (vTopoOk > 0) then
+    begin
+      Plot(vTopoOk);
+      Plot2(vFundoOk);
+      SetPlotColor(1, clLime);
+      SetPlotColor(2, clRed);
+    end;
+
+  // lado liberado pela media
+  bCompraOk := OperarCompra;
+  bVendaOk  := OperarVenda;
+  if (PeriodoTendencia > 0) then
+    begin
+      if (CurrentBar > PeriodoTendencia + nD + 1) then
+        begin
+          vMediaTend := Media(PeriodoTendencia, Close)[nD];
+          if (Close[nD] <= vMediaTend) then bCompraOk := False;
+          if (Close[nD] >= vMediaTend) then bVendaOk  := False;
+        end
+      else
+        begin
+          bCompraOk := False;
+          bVendaOk  := False;
+        end;
+    end;
+
+  // dias da semana
+  nDia := DayOfWeek(Date);
+  bDiaOk := False;
+  if (nDia = 1) and (Segunda) then bDiaOk := True;
+  if (nDia = 2) and (Terca)   then bDiaOk := True;
+  if (nDia = 3) and (Quarta)  then bDiaOk := True;
+  if (nDia = 4) and (Quinta)  then bDiaOk := True;
+  if (nDia = 5) and (Sexta)   then bDiaOk := True;
+
+  if (IsBought) then
+    begin
+      if (nPos[1] <> 1) then
+        begin
+          vStop := vFundoOk;
+          nCaixaEntrada := nCaixa;
+        end
+      else
+        begin
+          vStop := vStop[1];
+          nCaixaEntrada := nCaixaEntrada[1];
+          if (nCaixa > nCaixaEntrada) and (vFundoOk > vStop) then
+            vStop := vFundoOk;
+        end;
+      if (bZerar) or ((nPos[1] = 1) and (Close < vStop)) then
+        SellToCoverAtMarket
+      else
+        SellToCoverStop(vStop, vStop);
+      nPos := 1;
+    end
+  else if (IsSold) then
+    begin
+      if (nPos[1] <> -1) then
+        begin
+          vStop := vTopoOk;
+          nCaixaEntrada := nCaixa;
+        end
+      else
+        begin
+          vStop := vStop[1];
+          nCaixaEntrada := nCaixaEntrada[1];
+          if (nCaixa > nCaixaEntrada) and (vTopoOk < vStop) then
+            vStop := vTopoOk;
+        end;
+      if (bZerar) or ((nPos[1] = -1) and (Close > vStop)) then
+        BuyToCoverAtMarket
+      else
+        BuyToCoverStop(vStop, vStop);
+      nPos := -1;
+    end
+  else
+    begin
+      if (nPos[1] = 0) and (nEstado = 2) and (bDiaOk) and (not bZerar) then
+        begin
+          if (bCompraOk) then
+            BuyStop(vTopoOk, vTopoOk);
+          if (bVendaOk) then
+            SellShortStop(vFundoOk, vFundoOk);
+        end;
+      nPos := 0;
+    end;
+end;
