@@ -56,6 +56,7 @@ input
   ZonaMaiorMin(20);          // abaixo disto o tempo maior esta sobrevendido
   ZonaMaiorMax(80);          // acima disto o tempo maior esta sobrecomprado
   PeriodoMenor(8);           // estocastico lento do tempo menor
+  MediaMenor(3);             // media do estocastico lento do tempo menor
   NivelCompra(20);           // compra quando o %K menor cruza este nivel para cima
   NivelVenda(80);            // venda quando o %K menor cruza este nivel para baixo
   TipoEntrada(0);            // 0 = a mercado | 1 = rompimento do candle do sinal
@@ -160,8 +161,9 @@ begin
   vKLento := (vKRapido + vKRap1 + vKRap2) / 3;
   vDMaior := (vKLento + vKLen1 + vKLen2) / 3;
 
-  // estocastico lento do tempo menor (nativo)
-  vKMenor := SlowK(PeriodoMenor);
+  // estocastico lento do tempo menor (nativo, mesma configuracao do
+  // indicador do grafico: periodo 8 e media 3)
+  vKMenor := SlowStochastic(PeriodoMenor, MediaMenor);
 
   Plot(vKLento);
   Plot2(vDMaior);
