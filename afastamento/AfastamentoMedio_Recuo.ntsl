@@ -22,12 +22,22 @@
 //     (1 = minima do proprio candle sinal), congelado na entrada.
 // VENDA: o espelho (media caindo, recuo perto da media por baixo,
 //   ordem na minima, alvo esticado abaixo da media, stop na maxima).
-// Tambem sai a mercado apos BarrasMax candles (0 = sem limite) e, com
-//   UsarHorario, zera em HoraZerar.
+// Tambem sai a mercado apos BarrasMax candles (0 = sem limite) e, no
+//   intradiario, zera no fim do pregao (veja Horarios abaixo).
 // No candle da entrada ficam so as ordens limite/stop (o alvo so se
 //   estiver a favor do preco de entrada); as saidas a mercado valem a
 //   partir do candle seguinte.
-// Deslocamento: 0 intradiario, 1 diario/semanal (UsarHorario = false).
+// AutoConfig = true (padrao): o codigo descobre sozinho o tempo grafico.
+//   Se dois candles seguidos tem a mesma data, o grafico e intradiario:
+//   Deslocamento 0 e horarios ligados. Senao (diario/semanal):
+//   Deslocamento 1 e sem horarios. Com AutoConfig = false valem os
+//   parametros Deslocamento e UsarHorario.
+// Horarios (so no intradiario): HoraInicio 0 = sem limite de inicio;
+//   HoraFim 0 e HoraZerar 0 = automatico: o codigo anota o horario do
+//   penultimo candle do pregao anterior; a partir dele nao abre posicao
+//   e zera a mercado (a ordem executa na abertura do ultimo candle).
+//   Assim cada ativo usa o fim do proprio pregao. Um valor diferente de
+//   0 (ex.: 1745) fixa o horario na mao.
 // No painel: afastamento (branco), zona de recuo (amarelo, + e -) e o
 //   alvo esticado da compra (verde; o da venda e o espelho negativo).
 // nPos guarda como o candle anterior terminou: 1 comprado, -1 vendido,
@@ -49,11 +59,12 @@ input
   BarrasMax(30);             // sai a mercado apos N candles (0 = sem limite)
   OperarCompra(true);
   OperarVenda(true);
-  UsarHorario(true);         // true = intradiario | false = diario/semanal
-  HoraInicio(900);           // primeira entrada a partir deste candle
-  HoraFim(1730);             // sem novas entradas a partir deste candle
-  HoraZerar(1745);           // zera a mercado a partir deste candle
-  Deslocamento(0);           // 0 = intradiario | 1 = diario/semanal
+  AutoConfig(true);          // true = detecta tempo grafico e horarios sozinho
+  UsarHorario(true);         // so com AutoConfig = false: true = intradiario
+  Deslocamento(0);           // so com AutoConfig = false: 0 = intradiario | 1 = diario
+  HoraInicio(0);             // primeira entrada a partir deste candle (0 = sem limite)
+  HoraFim(0);                // sem novas entradas a partir deste candle (0 = automatico)
+  HoraZerar(0);              // zera a mercado a partir deste candle (0 = automatico)
   Segunda(true);
   Terca(true);
   Quarta(true);
@@ -64,10 +75,52 @@ var
   vZona, vAlvoAf, vMediaTend, vFech, vAfD        : Float;
   vAlvo, vStopFixo, vGatilho                     : Float;
   nPos, nBarras, nDia, j                         : Integer;
+  nIntra, nD, nHoraZerarAuto, nHoraZerar, nHoraFim : Integer;
+  bHorarioAtivo                                  : Boolean;
   bPronto, bDiaOk, bHorarioOk                    : Boolean;
   bTendCompra, bTendVenda, bNoRecuo              : Boolean;
   bSinalCompra, bSinalVenda                      : Boolean;
 begin
+  // tempo grafico: intradiario se dois candles seguidos tem a mesma data
+  nIntra := nIntra[1];
+  if (CurrentBar >= 1) then
+    begin
+      if (Date = Date[1]) then
+        nIntra := 1;
+    end;
+  if (AutoConfig) then
+    begin
+      if (nIntra = 1) then
+        begin
+          nD := 0;
+          bHorarioAtivo := True;
+        end
+      else
+        begin
+          nD := 1;
+          bHorarioAtivo := False;
+        end;
+    end
+  else
+    begin
+      nD := Deslocamento;
+      bHorarioAtivo := UsarHorario;
+    end;
+
+  // fim do pregao: horario do penultimo candle do dia anterior
+  nHoraZerarAuto := nHoraZerarAuto[1];
+  if (CurrentBar >= 3) then
+    begin
+      if (Date <> Date[1]) and (Date[1] = Date[2]) then
+        nHoraZerarAuto := Time[2];
+    end;
+  nHoraZerar := HoraZerar;
+  if (HoraZerar = 0) then
+    nHoraZerar := nHoraZerarAuto;
+  nHoraFim := HoraFim;
+  if (HoraFim = 0) then
+    nHoraFim := nHoraZerar;
+
   // afastamento do candle atual, em % da media
   if (TipoMedia = 1) then
     vMedia := MediaExp(PeriodoMedia, Close)
@@ -115,32 +168,32 @@ begin
   SetPlotColor(4, clLime);
 
   bPronto := False;
-  if (CurrentBar > PeriodoMedia + PeriodoDesvio + Deslocamento + 2) and
-     (CurrentBar > BarrasStop + Deslocamento + 2) and
-     ((not UsarFiltroTendencia) or (CurrentBar > PeriodoTendencia + Deslocamento + 1)) then
+  if (CurrentBar > PeriodoMedia + PeriodoDesvio + nD + 2) and
+     (CurrentBar > BarrasStop + nD + 2) and
+     ((not UsarFiltroTendencia) or (CurrentBar > PeriodoTendencia + nD + 1)) then
     bPronto := True;
 
   // sinal no candle fechado: tendencia a favor e recuo perto da media
   bSinalCompra := False;
   bSinalVenda  := False;
-  if (bPronto) and (vZona[Deslocamento] > 0) then
+  if (bPronto) and (vZona[nD] > 0) then
     begin
-      vAfD := vAfast[Deslocamento];
+      vAfD := vAfast[nD];
       bNoRecuo := False;
-      if (vAfD >= -vZona[Deslocamento]) and (vAfD <= vZona[Deslocamento]) then
+      if (vAfD >= -vZona[nD]) and (vAfD <= vZona[nD]) then
         bNoRecuo := True;
 
       bTendCompra := True;
       bTendVenda  := True;
       if (ExigirMediaInclinada) then
         begin
-          if (vMedia[Deslocamento] <= vMedia[Deslocamento + 1]) then bTendCompra := False;
-          if (vMedia[Deslocamento] >= vMedia[Deslocamento + 1]) then bTendVenda  := False;
+          if (vMedia[nD] <= vMedia[nD + 1]) then bTendCompra := False;
+          if (vMedia[nD] >= vMedia[nD + 1]) then bTendVenda  := False;
         end;
       if (UsarFiltroTendencia) then
         begin
-          vMediaTend := Media(PeriodoTendencia, Close)[Deslocamento];
-          vFech := Close[Deslocamento];
+          vMediaTend := Media(PeriodoTendencia, Close)[nD];
+          vFech := Close[nD];
           if (vFech <= vMediaTend) then bTendCompra := False;
           if (vFech >= vMediaTend) then bTendVenda  := False;
         end;
@@ -160,8 +213,13 @@ begin
   if (nDia = 4) and (Quinta)  then bDiaOk := True;
   if (nDia = 5) and (Sexta)   then bDiaOk := True;
   bHorarioOk := bDiaOk;
-  if (UsarHorario) and ((Time < HoraInicio) or (Time >= HoraFim)) then
-    bHorarioOk := False;
+  if (bHorarioAtivo) then
+    begin
+      if (Time < HoraInicio) then
+        bHorarioOk := False;
+      if (nHoraFim > 0) and (Time >= nHoraFim) then
+        bHorarioOk := False;
+    end;
 
   if (IsBought) then
     begin
@@ -176,9 +234,9 @@ begin
           vStopFixo := vStopFixo[1];
         end;
       // alvo: preco em que o afastamento chega ao nivel esticado
-      vAlvo := vMedia[Deslocamento] * (1 + vAlvoAf[Deslocamento] / 100);
+      vAlvo := vMedia[nD] * (1 + vAlvoAf[nD] / 100);
 
-      if ((UsarHorario) and (Time >= HoraZerar)) or
+      if ((bHorarioAtivo) and (nHoraZerar > 0) and (Time >= nHoraZerar)) or
          ((nPos[1] = 1) and ((Close < vStopFixo) or ((BarrasMax > 0) and (nBarras >= BarrasMax)))) then
         SellToCoverAtMarket
       else
@@ -201,9 +259,9 @@ begin
           nBarras := nBarras[1] + 1;
           vStopFixo := vStopFixo[1];
         end;
-      vAlvo := vMedia[Deslocamento] * (1 - vAlvoAf[Deslocamento] / 100);
+      vAlvo := vMedia[nD] * (1 - vAlvoAf[nD] / 100);
 
-      if ((UsarHorario) and (Time >= HoraZerar)) or
+      if ((bHorarioAtivo) and (nHoraZerar > 0) and (Time >= nHoraZerar)) or
          ((nPos[1] = -1) and ((Close > vStopFixo) or ((BarrasMax > 0) and (nBarras >= BarrasMax)))) then
         BuyToCoverAtMarket
       else
@@ -221,12 +279,12 @@ begin
         begin
           if (OperarCompra) and (bSinalCompra) then
             begin
-              vGatilho := High[Deslocamento];
+              vGatilho := High[nD];
               BuyStop(vGatilho, vGatilho);
             end
           else if (OperarVenda) and (bSinalVenda) then
             begin
-              vGatilho := Low[Deslocamento];
+              vGatilho := Low[nD];
               SellShortStop(vGatilho, vGatilho);
             end;
         end;
