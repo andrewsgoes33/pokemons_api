@@ -1,0 +1,330 @@
+// =============================================================
+// Caixa de Darvas "inteligente" - compra e venda
+//
+// A CAIXA (regra de Nicolas Darvas, montada no proprio codigo):
+//   Topo: uma maxima que os BarrasConfirma candles seguintes nao
+//     superam (e maior que a do candle anterior a ela).
+//   Fundo: depois do topo, a menor minima que fica BarrasConfirma
+//     candles sem ser perdida, sem o topo ser rompido antes.
+//   Com topo e fundo confirmados, a caixa esta pronta. Quando um
+//   fechamento sai dela, comeca a procura da proxima caixa.
+//
+// FILTROS ("inteligente"):
+//   Tendencia: com UsarFiltroTendencia, so compra acima e so vende
+//     abaixo da media de PeriodoTendencia (lado definido pela media).
+//   Altura da caixa: entre AlturaMin e AlturaMax vezes a amplitude
+//     media dos candles (PeriodoRange). Caixa estreita demais = ruido;
+//     larga demais = stop grande demais.
+//   Volume (TipoEntrada = 2): o rompimento so vale com volume do candle
+//     >= VolumeMult x a media de volume (PeriodoRange).
+//
+// ENTRADA (TipoEntrada):
+//   1 = ordem stop EXATAMENTE no topo (compra) ou no fundo (venda) da
+//       caixa pronta, renovada candle a candle enquanto a caixa valer
+//   2 = fechamento fora da caixa com volume forte -> a mercado no
+//       candle seguinte
+// STOP: no outro lado da caixa (compra: fundo; venda: topo).
+//   Stop movel de Darvas: cada nova caixa que se completa depois da
+//   entrada sobe o stop para o fundo dela (compra) ou desce para o topo
+//   dela (venda), nunca contra a posicao.
+// ALVO: MultiploAlvo x o risco inicial (0 = sem alvo, so o stop movel,
+//   como Darvas operava: deixar o lucro correr).
+// No candle da entrada ficam so as ordens limite/stop; a saida a
+//   mercado (gap alem do stop) vale a partir do candle seguinte.
+//
+// AutoConfig = true: detecta sozinho intradiario (Deslocamento 0,
+//   horarios e zeragem no fim do pregao) ou diario/semanal
+//   (Deslocamento 1, sem horarios). HoraInicio 0 = sem limite; HoraFim
+//   0 e HoraZerar 0 = automatico (penultimo candle do pregao anterior).
+// No painel: topo (verde) e fundo (vermelho) da ultima caixa completa.
+// nPos guarda como o candle anterior terminou: 1 comprado, -1 vendido,
+//   0 fora; o [1] le o valor do candle anterior.
+// =============================================================
+input
+  BarrasConfirma(3);         // candles para confirmar topo e fundo (Darvas usava 3)
+  TipoEntrada(1);            // 1 = stop no topo/fundo | 2 = fechamento fora com volume
+  UsarFiltroTendencia(true);
+  PeriodoTendencia(50);      // media do filtro de tendencia
+  PeriodoRange(20);          // candles para amplitude media e volume medio
+  AlturaMin(1);              // altura minima da caixa, em amplitudes medias
+  AlturaMax(6);              // altura maxima da caixa, em amplitudes medias
+  VolumeMult(1.5);           // TipoEntrada 2: volume >= este x a media
+  MultiploAlvo(0);           // alvo = risco inicial x multiplo (0 = sem alvo)
+  OperarCompra(true);
+  OperarVenda(true);
+  AutoConfig(true);          // true = detecta tempo grafico e horarios sozinho
+  UsarHorario(true);         // so com AutoConfig = false: true = intradiario
+  Deslocamento(1);           // so com AutoConfig = false: 0 = intradiario | 1 = diario
+  HoraInicio(0);             // primeira entrada a partir deste candle (0 = sem limite)
+  HoraFim(0);                // sem novas entradas a partir deste candle (0 = automatico)
+  HoraZerar(0);              // zera a mercado a partir deste candle (0 = automatico)
+  Segunda(true);
+  Terca(true);
+  Quarta(true);
+  Quinta(true);
+  Sexta(true);
+var
+  vTopo, vFundo, vMinCaixa, vTopoOk, vFundoOk    : Float;
+  vRange, vVolMedio, vAltura, vMediaTend         : Float;
+  vStop, vRiscoIni, vAlvo, vGatilho              : Float;
+  nEstado, nIdadeMin, nCaixa, nCaixaEntrada      : Integer;
+  nPos, nDia, j, nIntra, nD                      : Integer;
+  nHoraZerarAuto, nHoraZerar, nHoraFim           : Integer;
+  bHorarioAtivo, bPronto, bDiaOk, bHorarioOk     : Boolean;
+  bCaixaOk, bTendCompra, bTendVenda              : Boolean;
+  bRompeuCima, bRompeuBaixo, bVolumeOk           : Boolean;
+begin
+  // tempo grafico: intradiario se dois candles seguidos tem a mesma data
+  nIntra := nIntra[1];
+  if (CurrentBar >= 1) then
+    begin
+      if (Date = Date[1]) then
+        nIntra := 1;
+    end;
+  if (AutoConfig) then
+    begin
+      if (nIntra = 1) then
+        begin
+          nD := 0;
+          bHorarioAtivo := True;
+        end
+      else
+        begin
+          nD := 1;
+          bHorarioAtivo := False;
+        end;
+    end
+  else
+    begin
+      nD := Deslocamento;
+      bHorarioAtivo := UsarHorario;
+    end;
+
+  // fim do pregao: horario do penultimo candle do dia anterior
+  nHoraZerarAuto := nHoraZerarAuto[1];
+  if (CurrentBar >= 3) then
+    begin
+      if (Date <> Date[1]) and (Date[1] = Date[2]) then
+        nHoraZerarAuto := Time[2];
+    end;
+  nHoraZerar := HoraZerar;
+  if (HoraZerar = 0) then
+    nHoraZerar := nHoraZerarAuto;
+  nHoraFim := HoraFim;
+  if (HoraFim = 0) then
+    nHoraFim := nHoraZerar;
+
+  // estado da caixa, guardado de um candle para o outro
+  nEstado   := nEstado[1];
+  vTopo     := vTopo[1];
+  vFundo    := vFundo[1];
+  vMinCaixa := vMinCaixa[1];
+  nIdadeMin := nIdadeMin[1];
+  vTopoOk   := vTopoOk[1];
+  vFundoOk  := vFundoOk[1];
+  nCaixa    := nCaixa[1];
+
+  bPronto := False;
+  if (CurrentBar > BarrasConfirma + PeriodoRange + nD + 3) and
+     ((not UsarFiltroTendencia) or (CurrentBar > PeriodoTendencia + nD + 1)) then
+    bPronto := True;
+
+  if (CurrentBar > BarrasConfirma + nD + 2) then
+    begin
+      if (nEstado = 0) then
+        begin
+          // topo: maxima de BarrasConfirma candles atras que nao foi superada
+          if (High[nD + BarrasConfirma] >= Highest(High, BarrasConfirma)[nD]) and
+             (High[nD + BarrasConfirma] > High[nD + BarrasConfirma + 1]) then
+            begin
+              vTopo := High[nD + BarrasConfirma];
+              vMinCaixa := Lowest(Low, BarrasConfirma + 1)[nD];
+              nIdadeMin := 0;
+              nEstado := 1;
+            end;
+        end
+      else if (nEstado = 1) then
+        begin
+          if (High[nD] > vTopo) then
+            nEstado := 0
+          else
+            begin
+              if (Low[nD] < vMinCaixa) then
+                begin
+                  vMinCaixa := Low[nD];
+                  nIdadeMin := 0;
+                end
+              else
+                nIdadeMin := nIdadeMin + 1;
+              if (nIdadeMin >= BarrasConfirma) then
+                begin
+                  vFundo := vMinCaixa;
+                  vTopoOk := vTopo;
+                  vFundoOk := vFundo;
+                  nCaixa := nCaixa + 1;
+                  nEstado := 2;
+                end;
+            end;
+        end
+      else
+        begin
+          if (Close[nD] > vTopo) or (Close[nD] < vFundo) then
+            nEstado := 0;
+        end;
+    end;
+
+  Plot(vTopoOk);
+  Plot2(vFundoOk);
+  SetPlotColor(1, clLime);
+  SetPlotColor(2, clRed);
+
+  // filtros e sinais
+  bCaixaOk := False;
+  bTendCompra := True;
+  bTendVenda := True;
+  bRompeuCima := False;
+  bRompeuBaixo := False;
+  if (bPronto) then
+    begin
+      // amplitude media e volume medio dos ultimos PeriodoRange candles
+      vRange := 0;
+      vVolMedio := 0;
+      for j := nD + 1 to nD + PeriodoRange do
+        begin
+          vRange := vRange + (High[j] - Low[j]);
+          vVolMedio := vVolMedio + Volume[j];
+        end;
+      vRange := vRange / PeriodoRange;
+      vVolMedio := vVolMedio / PeriodoRange;
+
+      vAltura := vTopoOk - vFundoOk;
+      if (vRange > 0) and (vAltura >= AlturaMin * vRange) and (vAltura <= AlturaMax * vRange) then
+        bCaixaOk := True;
+
+      if (UsarFiltroTendencia) then
+        begin
+          vMediaTend := Media(PeriodoTendencia, Close)[nD];
+          if (Close[nD] <= vMediaTend) then bTendCompra := False;
+          if (Close[nD] >= vMediaTend) then bTendVenda  := False;
+        end;
+
+      // TipoEntrada 2: fechamento fora da caixa pronta com volume forte
+      bVolumeOk := False;
+      if (Volume[nD] >= VolumeMult * vVolMedio) then
+        bVolumeOk := True;
+      if (nEstado[1] = 2) and (bVolumeOk) then
+        begin
+          if (Close[nD] > vTopo[1]) then bRompeuCima := True;
+          if (Close[nD] < vFundo[1]) then bRompeuBaixo := True;
+        end;
+    end;
+
+  // dias da semana e janela de horario
+  nDia := DayOfWeek(Date);
+  bDiaOk := False;
+  if (nDia = 1) and (Segunda) then bDiaOk := True;
+  if (nDia = 2) and (Terca)   then bDiaOk := True;
+  if (nDia = 3) and (Quarta)  then bDiaOk := True;
+  if (nDia = 4) and (Quinta)  then bDiaOk := True;
+  if (nDia = 5) and (Sexta)   then bDiaOk := True;
+  bHorarioOk := bDiaOk;
+  if (bHorarioAtivo) then
+    begin
+      if (Time < HoraInicio) then
+        bHorarioOk := False;
+      if (nHoraFim > 0) and (Time >= nHoraFim) then
+        bHorarioOk := False;
+    end;
+
+  if (IsBought) then
+    begin
+      if (nPos[1] <> 1) then
+        begin
+          vStop := vFundoOk;
+          vRiscoIni := BuyPrice - vStop;
+          nCaixaEntrada := nCaixa;
+        end
+      else
+        begin
+          vStop := vStop[1];
+          vRiscoIni := vRiscoIni[1];
+          nCaixaEntrada := nCaixaEntrada[1];
+          // stop movel: nova caixa completa depois da entrada
+          if (nCaixa > nCaixaEntrada) and (vFundoOk > vStop) then
+            vStop := vFundoOk;
+        end;
+
+      if ((bHorarioAtivo) and (nHoraZerar > 0) and (Time >= nHoraZerar)) or
+         ((nPos[1] = 1) and (Close < vStop)) then
+        SellToCoverAtMarket
+      else
+        begin
+          if (MultiploAlvo > 0) and (vRiscoIni > 0) then
+            begin
+              vAlvo := BuyPrice + MultiploAlvo * vRiscoIni;
+              SellToCoverLimit(vAlvo);
+            end;
+          SellToCoverStop(vStop, vStop);
+        end;
+      nPos := 1;
+    end
+  else if (IsSold) then
+    begin
+      if (nPos[1] <> -1) then
+        begin
+          vStop := vTopoOk;
+          vRiscoIni := vStop - SellPrice;
+          nCaixaEntrada := nCaixa;
+        end
+      else
+        begin
+          vStop := vStop[1];
+          vRiscoIni := vRiscoIni[1];
+          nCaixaEntrada := nCaixaEntrada[1];
+          // stop movel: nova caixa completa depois da entrada
+          if (nCaixa > nCaixaEntrada) and (vTopoOk < vStop) then
+            vStop := vTopoOk;
+        end;
+
+      if ((bHorarioAtivo) and (nHoraZerar > 0) and (Time >= nHoraZerar)) or
+         ((nPos[1] = -1) and (Close > vStop)) then
+        BuyToCoverAtMarket
+      else
+        begin
+          if (MultiploAlvo > 0) and (vRiscoIni > 0) then
+            begin
+              vAlvo := SellPrice - MultiploAlvo * vRiscoIni;
+              BuyToCoverLimit(vAlvo);
+            end;
+          BuyToCoverStop(vStop, vStop);
+        end;
+      nPos := -1;
+    end
+  else
+    begin
+      if (nPos[1] = 0) and (bPronto) and (bHorarioOk) and (bCaixaOk) then
+        begin
+          if (TipoEntrada = 2) then
+            begin
+              if (OperarCompra) and (bTendCompra) and (bRompeuCima) then
+                BuyAtMarket
+              else if (OperarVenda) and (bTendVenda) and (bRompeuBaixo) then
+                SellShortAtMarket;
+            end
+          else if (nEstado = 2) then
+            begin
+              if (OperarCompra) and (bTendCompra) then
+                begin
+                  vGatilho := vTopoOk;
+                  BuyStop(vGatilho, vGatilho);
+                end
+              else if (OperarVenda) and (bTendVenda) then
+                begin
+                  vGatilho := vFundoOk;
+                  SellShortStop(vGatilho, vGatilho);
+                end;
+            end;
+        end;
+      nPos := 0;
+    end;
+end;
