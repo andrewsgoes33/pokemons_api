@@ -7,9 +7,13 @@
 // Entrada: ordem stop EXATAMENTE no topo (compra) ou no fundo (venda)
 //   da caixa pronta. Com PeriodoTendencia > 0, so compra acima e so
 //   vende abaixo dessa media (0 = sem filtro, os dois lados armados).
-// Saida: stop no outro lado da caixa. Cada nova caixa que se forma
-//   depois da entrada sobe o stop para o fundo dela (compra) ou desce
-//   para o topo dela (venda). Sem alvo: o lucro corre ate o stop.
+// Stop: no outro lado da caixa (compra: fundo; venda: topo). Com
+//   StopMovel, cada nova caixa que se forma depois da entrada sobe o
+//   stop para o fundo dela (compra) ou desce para o topo dela (venda);
+//   sem StopMovel, o stop fica parado no fundo/topo da caixa da entrada.
+// Alvo: com UsarAlvo, a altura da caixa projetada a partir do
+//   rompimento (compra: topo + altura; venda: fundo - altura), fixado
+//   na entrada. Sem UsarAlvo, o lucro corre ate o stop.
 // Automatico: no intradiario zera no fim do pregao de cada ativo
 //   (penultimo candle do pregao anterior); no diario/semanal usa so
 //   candles fechados.
@@ -18,6 +22,8 @@
 input
   BarrasConfirma(3);         // candles para confirmar topo e fundo da caixa
   PeriodoTendencia(50);      // filtro de media (0 = sem filtro)
+  UsarAlvo(true);            // alvo = altura da caixa projetada
+  StopMovel(true);           // stop sobe/desce a cada caixa nova
   OperarCompra(true);
   OperarVenda(true);
   Segunda(true);
@@ -27,7 +33,7 @@ input
   Sexta(true);
 var
   vTopo, vFundo, vMinCaixa, vTopoOk, vFundoOk : Float;
-  vStop, vMediaTend                           : Float;
+  vStop, vAlvo, vMediaTend                    : Float;
   nEstado, nIdadeMin, nCaixa, nCaixaEntrada   : Integer;
   nPos, nDia, nIntra, nD, nHoraZerar          : Integer;
   bDiaOk, bCompraOk, bVendaOk, bZerar         : Boolean;
@@ -146,19 +152,25 @@ begin
       if (nPos[1] <> 1) then
         begin
           vStop := vFundoOk;
+          vAlvo := vTopoOk + (vTopoOk - vFundoOk);
           nCaixaEntrada := nCaixa;
         end
       else
         begin
           vStop := vStop[1];
+          vAlvo := vAlvo[1];
           nCaixaEntrada := nCaixaEntrada[1];
-          if (nCaixa > nCaixaEntrada) and (vFundoOk > vStop) then
+          if (StopMovel) and (nCaixa > nCaixaEntrada) and (vFundoOk > vStop) then
             vStop := vFundoOk;
         end;
       if (bZerar) or ((nPos[1] = 1) and (Close < vStop)) then
         SellToCoverAtMarket
       else
-        SellToCoverStop(vStop, vStop);
+        begin
+          if (UsarAlvo) then
+            SellToCoverLimit(vAlvo);
+          SellToCoverStop(vStop, vStop);
+        end;
       nPos := 1;
     end
   else if (IsSold) then
@@ -166,19 +178,25 @@ begin
       if (nPos[1] <> -1) then
         begin
           vStop := vTopoOk;
+          vAlvo := vFundoOk - (vTopoOk - vFundoOk);
           nCaixaEntrada := nCaixa;
         end
       else
         begin
           vStop := vStop[1];
+          vAlvo := vAlvo[1];
           nCaixaEntrada := nCaixaEntrada[1];
-          if (nCaixa > nCaixaEntrada) and (vTopoOk < vStop) then
+          if (StopMovel) and (nCaixa > nCaixaEntrada) and (vTopoOk < vStop) then
             vStop := vTopoOk;
         end;
       if (bZerar) or ((nPos[1] = -1) and (Close > vStop)) then
         BuyToCoverAtMarket
       else
-        BuyToCoverStop(vStop, vStop);
+        begin
+          if (UsarAlvo) then
+            BuyToCoverLimit(vAlvo);
+          BuyToCoverStop(vStop, vStop);
+        end;
       nPos := -1;
     end
   else
