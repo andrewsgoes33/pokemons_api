@@ -1,0 +1,220 @@
+// =============================================================
+// Caixa de Darvas - versao para o MINI INDICE (WINFUT), day trade
+// Rodar em grafico intradiario do WIN (sugestao: 5 ou 15 minutos).
+//
+// Caixa: topo = maxima que os BarrasConfirma candles seguintes nao
+//   superam; fundo = depois do topo, a menor minima que fica
+//   BarrasConfirma candles sem ser perdida (sem o topo ser rompido).
+//   A caixa recomeca todo dia: so vale caixa formada no proprio
+//   pregao (nada de caixa de ontem com o gap da abertura).
+// Altura da caixa em PONTOS: so opera caixa entre AlturaMin e
+//   AlturaMax pontos (pequena = ruido; grande = stop caro).
+// Entrada: ordem stop EXATAMENTE no topo (compra) ou no fundo (venda)
+//   da caixa pronta, de HoraInicio ate HoraFim. Com PeriodoTendencia
+//   > 0, so compra acima e so vende abaixo dessa media (0 = sem filtro).
+// Stop: no outro lado da caixa. Com StopMovel, cada caixa nova depois
+//   da entrada sobe o stop para o fundo dela (compra) ou desce para o
+//   topo dela (venda).
+// Alvo: com UsarAlvo, a altura da caixa projetada a partir do
+//   rompimento (compra: topo + altura; venda: fundo - altura).
+// Zeragem a mercado a partir de HoraZerar.
+// WIN: 1 ponto = R$ 0,20 por contrato; tick de 5 pontos.
+// No painel: topo (verde) e fundo (vermelho) da caixa do dia.
+// =============================================================
+input
+  BarrasConfirma(3);         // candles para confirmar topo e fundo da caixa
+  PeriodoTendencia(50);      // filtro de media (0 = sem filtro)
+  AlturaMin(150);            // altura minima da caixa, em pontos
+  AlturaMax(700);            // altura maxima da caixa, em pontos
+  UsarAlvo(true);            // alvo = altura da caixa projetada
+  StopMovel(true);           // stop sobe/desce a cada caixa nova
+  HoraInicio(915);           // primeira entrada a partir deste candle
+  HoraFim(1700);             // sem novas entradas a partir deste candle
+  HoraZerar(1740);           // zera a mercado a partir deste candle
+  OperarCompra(true);
+  OperarVenda(true);
+  Segunda(true);
+  Terca(true);
+  Quarta(true);
+  Quinta(true);
+  Sexta(true);
+var
+  vTopo, vFundo, vMinCaixa, vTopoOk, vFundoOk : Float;
+  vStop, vAlvo, vMediaTend, vAltura           : Float;
+  nEstado, nIdadeMin, nCaixa, nCaixaEntrada   : Integer;
+  nPos, nDia                                  : Integer;
+  bDiaOk, bHorarioOk, bCompraOk, bVendaOk     : Boolean;
+  bCaixaOk                                    : Boolean;
+begin
+  // caixa de Darvas do dia (recomeca a cada pregao)
+  nEstado   := nEstado[1];
+  vTopo     := vTopo[1];
+  vFundo    := vFundo[1];
+  vMinCaixa := vMinCaixa[1];
+  nIdadeMin := nIdadeMin[1];
+  vTopoOk   := vTopoOk[1];
+  vFundoOk  := vFundoOk[1];
+  nCaixa    := nCaixa[1];
+  if (CurrentBar >= 1) then
+    begin
+      if (Date <> Date[1]) then
+        begin
+          nEstado := 0;
+          vTopoOk := 0;
+          vFundoOk := 0;
+        end;
+    end;
+
+  if (CurrentBar > BarrasConfirma + 2) then
+    begin
+      if (nEstado = 0) then
+        begin
+          // topo: so com os candles da comparacao todos de hoje
+          if (Date[BarrasConfirma + 1] = Date) and
+             (High[BarrasConfirma] >= Highest(High, BarrasConfirma)) and
+             (High[BarrasConfirma] > High[BarrasConfirma + 1]) then
+            begin
+              vTopo := High[BarrasConfirma];
+              vMinCaixa := Lowest(Low, BarrasConfirma + 1);
+              nIdadeMin := 0;
+              nEstado := 1;
+            end;
+        end
+      else if (nEstado = 1) then
+        begin
+          if (High > vTopo) then
+            nEstado := 0
+          else
+            begin
+              if (Low < vMinCaixa) then
+                begin
+                  vMinCaixa := Low;
+                  nIdadeMin := 0;
+                end
+              else
+                nIdadeMin := nIdadeMin + 1;
+              if (nIdadeMin >= BarrasConfirma) then
+                begin
+                  vFundo := vMinCaixa;
+                  vTopoOk := vTopo;
+                  vFundoOk := vFundo;
+                  nCaixa := nCaixa + 1;
+                  nEstado := 2;
+                end;
+            end;
+        end
+      else
+        begin
+          if (Close > vTopo) or (Close < vFundo) then
+            nEstado := 0;
+        end;
+    end;
+
+  if (vTopoOk > 0) then
+    begin
+      Plot(vTopoOk);
+      Plot2(vFundoOk);
+      SetPlotColor(1, clLime);
+      SetPlotColor(2, clRed);
+    end;
+
+  // altura da caixa em pontos
+  bCaixaOk := False;
+  vAltura := vTopoOk - vFundoOk;
+  if (vTopoOk > 0) and (vAltura >= AlturaMin) and (vAltura <= AlturaMax) then
+    bCaixaOk := True;
+
+  // lado liberado pela media
+  bCompraOk := OperarCompra;
+  bVendaOk  := OperarVenda;
+  if (PeriodoTendencia > 0) then
+    begin
+      if (CurrentBar > PeriodoTendencia + 1) then
+        begin
+          vMediaTend := Media(PeriodoTendencia, Close);
+          if (Close <= vMediaTend) then bCompraOk := False;
+          if (Close >= vMediaTend) then bVendaOk  := False;
+        end
+      else
+        begin
+          bCompraOk := False;
+          bVendaOk  := False;
+        end;
+    end;
+
+  // dias da semana e janela de horario
+  nDia := DayOfWeek(Date);
+  bDiaOk := False;
+  if (nDia = 1) and (Segunda) then bDiaOk := True;
+  if (nDia = 2) and (Terca)   then bDiaOk := True;
+  if (nDia = 3) and (Quarta)  then bDiaOk := True;
+  if (nDia = 4) and (Quinta)  then bDiaOk := True;
+  if (nDia = 5) and (Sexta)   then bDiaOk := True;
+  bHorarioOk := False;
+  if (bDiaOk) and (Time >= HoraInicio) and (Time < HoraFim) then
+    bHorarioOk := True;
+
+  if (IsBought) then
+    begin
+      if (nPos[1] <> 1) then
+        begin
+          vStop := vFundoOk[1];
+          vAlvo := vTopoOk[1] + (vTopoOk[1] - vFundoOk[1]);
+          nCaixaEntrada := nCaixa;
+        end
+      else
+        begin
+          vStop := vStop[1];
+          vAlvo := vAlvo[1];
+          nCaixaEntrada := nCaixaEntrada[1];
+          if (StopMovel) and (nCaixa > nCaixaEntrada) and (vFundoOk > vStop) then
+            vStop := vFundoOk;
+        end;
+      if (Time >= HoraZerar) or ((nPos[1] = 1) and (Close < vStop)) then
+        SellToCoverAtMarket
+      else
+        begin
+          if (UsarAlvo) then
+            SellToCoverLimit(vAlvo);
+          SellToCoverStop(vStop, vStop);
+        end;
+      nPos := 1;
+    end
+  else if (IsSold) then
+    begin
+      if (nPos[1] <> -1) then
+        begin
+          vStop := vTopoOk[1];
+          vAlvo := vFundoOk[1] - (vTopoOk[1] - vFundoOk[1]);
+          nCaixaEntrada := nCaixa;
+        end
+      else
+        begin
+          vStop := vStop[1];
+          vAlvo := vAlvo[1];
+          nCaixaEntrada := nCaixaEntrada[1];
+          if (StopMovel) and (nCaixa > nCaixaEntrada) and (vTopoOk > 0) and (vTopoOk < vStop) then
+            vStop := vTopoOk;
+        end;
+      if (Time >= HoraZerar) or ((nPos[1] = -1) and (Close > vStop)) then
+        BuyToCoverAtMarket
+      else
+        begin
+          if (UsarAlvo) then
+            BuyToCoverLimit(vAlvo);
+          BuyToCoverStop(vStop, vStop);
+        end;
+      nPos := -1;
+    end
+  else
+    begin
+      if (nPos[1] = 0) and (nEstado = 2) and (bCaixaOk) and (bHorarioOk) then
+        begin
+          if (bCompraOk) then
+            BuyStop(vTopoOk, vTopoOk);
+          if (bVendaOk) then
+            SellShortStop(vFundoOk, vFundoOk);
+        end;
+      nPos := 0;
+    end;
+end;
