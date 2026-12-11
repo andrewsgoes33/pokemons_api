@@ -173,10 +173,13 @@ begin
         end;
     end;
 
-  Plot(vTopoOk);
-  Plot2(vFundoOk);
-  SetPlotColor(1, clLime);
-  SetPlotColor(2, clRed);
+  if (vTopoOk > 0) then
+    begin
+      Plot(vTopoOk);
+      Plot2(vFundoOk);
+      SetPlotColor(1, clLime);
+      SetPlotColor(2, clRed);
+    end;
 
   // filtros e sinais
   bCaixaOk := False;
@@ -313,12 +316,14 @@ begin
             end
           else if (nEstado = 2) then
             begin
+              // com o filtro de tendencia so um lado fica liberado; sem ele,
+              // as duas ordens ficam armadas (a que o preco tocar primeiro)
               if (OperarCompra) and (bTendCompra) then
                 begin
                   vGatilho := vTopoOk;
                   BuyStop(vGatilho, vGatilho);
-                end
-              else if (OperarVenda) and (bTendVenda) then
+                end;
+              if (OperarVenda) and (bTendVenda) then
                 begin
                   vGatilho := vFundoOk;
                   SellShortStop(vGatilho, vGatilho);
