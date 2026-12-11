@@ -1,10 +1,9 @@
 // =============================================================
 // HiLo Activator - compra e venda na virada do HiLo
 //
-// HiLo: o fechamento acima da media das maximas dos N candles
-//   anteriores vira o HiLo para COMPRA; abaixo da media das minimas,
-//   vira para VENDA; entre as duas medias, mantem o lado. Linha do
-//   HiLo: media das minimas quando comprado, das maximas quando vendido.
+// HiLo nativo do Profit: HiloActivator(Periodo) devolve a linha do
+//   indicador. Fechamento ACIMA da linha = HiLo COMPRADO; ABAIXO da
+//   linha = HiLo VENDIDO; igual a linha, mantem o lado.
 //
 // Entrada (TipoEntrada), uma operacao por virada:
 //   1 = ordem stop EXATAMENTE na maxima (compra) ou minima (venda) do
@@ -12,8 +11,9 @@
 //       mesmo lado e o ciclo ainda nao tiver sido operado
 //   0 = a mercado no candle seguinte a virada
 // Stop (TipoStop):
-//   0 = linha do HiLo: acompanha a media das minimas (compra) ou das
-//       maximas (venda)
+//   0 = linha do HiLo: acompanha o indicador (no candle em que a
+//       linha ainda nao estiver do lado da posicao, usa o extremo do
+//       candle que virou)
 //   1 = extremo oposto do candle que virou o HiLo, fixo
 // Saida tambem a mercado quando o HiLo vira contra. Depois de sair, a
 //   entrada do lado novo segue a mesma regra (virada = ciclo novo).
@@ -50,7 +50,7 @@ input
   Quinta(true);
   Sexta(true);
 var
-  vMediaMax, vMediaMin                       : Float;
+  vLinha                                     : Float;
   vMaxViradaC, vMinViradaC                   : Float;
   vMaxViradaV, vMinViradaV                   : Float;
   vGatilho, vStop, vMedia, vFech             : Float;
@@ -60,13 +60,12 @@ var
 begin
   if (CurrentBar > PeriodoHiLo) then
     begin
-      // HiLo do candle atual
-      vMediaMax := Media(PeriodoHiLo, High)[1];
-      vMediaMin := Media(PeriodoHiLo, Low)[1];
+      // HiLo nativo: lado pelo fechamento contra a linha
+      vLinha := HiloActivator(PeriodoHiLo);
       nTend := nTend[1];
-      if (Close > vMediaMax) then
+      if (Close > vLinha) then
         nTend := 1
-      else if (Close < vMediaMin) then
+      else if (Close < vLinha) then
         nTend := -1;
 
       // ciclo atual e extremos do candle que virou o HiLo
@@ -129,10 +128,10 @@ begin
           else
             nCicloOperado := nCicloOperado[1];
 
-          if (TipoStop = 1) then
-            vStop := vMinViradaC[Deslocamento]
+          if (TipoStop = 0) and (nTend[Deslocamento] = 1) then
+            vStop := vLinha[Deslocamento]
           else
-            vStop := vMediaMin[Deslocamento];
+            vStop := vMinViradaC[Deslocamento];
 
           if ((UsarHorario) and (Time >= HoraZerar)) or
              ((nPos[1] = 1) and ((nTend[Deslocamento] = -1) or (Close < vStop))) then
@@ -148,10 +147,10 @@ begin
           else
             nCicloOperado := nCicloOperado[1];
 
-          if (TipoStop = 1) then
-            vStop := vMaxViradaV[Deslocamento]
+          if (TipoStop = 0) and (nTend[Deslocamento] = -1) then
+            vStop := vLinha[Deslocamento]
           else
-            vStop := vMediaMax[Deslocamento];
+            vStop := vMaxViradaV[Deslocamento];
 
           if ((UsarHorario) and (Time >= HoraZerar)) or
              ((nPos[1] = -1) and ((nTend[Deslocamento] = 1) or (Close > vStop))) then
