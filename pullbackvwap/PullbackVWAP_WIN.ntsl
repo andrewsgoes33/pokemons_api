@@ -1,50 +1,32 @@
 // =============================================================
-// Pullback na VWAP - mini indice (WIN), day trade
-// Versao objetiva da entrada "pullback na VWAP" ensinada nas aulas
-// gratuitas do Ogro de Wall Street (Andre Machado) com Mario Pisani,
-// segundo um resumo publico dessas aulas. NAO e o codigo deles: e a
-// nossa leitura objetiva das regras. Confira com os videos.
+// Pullback na VWAP - mini indice (WIN), day trade - versao enxuta
+// Leitura objetiva da entrada "pullback na VWAP" das aulas gratuitas
+// do Ogro de Wall Street (Andre Machado) com Mario Pisani. Nao e o
+// codigo deles. Grafico: WIN de 2 ou 5 minutos.
 //
-// Grafico: WIN de 2 ou 5 minutos.
-// Tendencia (compra): medias exponenciais de 20 e de 200 subindo e
-//   fechamento acima da de 200. Com as duas medias apontando para
-//   lados opostos ("Trip Zone"), nao opera.
-// Candle de pullback (compra): o candle anterior fechou acima da VWAP;
-//   este faz minima menor que a do anterior (corrigiu), a sombra de
-//   baixo encosta na VWAP (minima ate ToleranciaToque pontos acima
-//   dela, podendo furar) e o corpo inteiro fica acima da VWAP.
+// Compra: o candle anterior fechou acima da VWAP; este encosta a
+//   minima na VWAP (ate ToleranciaToque pontos acima dela, podendo
+//   furar) e fecha acima dela. Com UsarFiltroMedias, so compra com a
+//   media exponencial curta acima da longa.
 // Entrada: compra stop EXATAMENTE na maxima do candle de pullback,
-//   armada por ValidadeBarras candles; cancela se a minima dele for
-//   perdida antes de disparar. Venda: o espelho, abaixo da VWAP.
-// Stop: OffsetStop pontos alem da sombra do candle de pullback.
-//   Risco acima de StopMaximo: nao arma. Risco abaixo de StopMinimo:
-//   o stop e afastado ate StopMinimo.
-// Alvo: TipoAlvo 1 = MultiploAlvo x risco.
-//       TipoAlvo 2 = projecao de 3 pernas: sombra do pullback +
-//       ProjecaoPct% da perna do dia (maxima do dia - minima do dia).
-// Entradas de HoraInicio ate HoraFim (no metodo, 9h00 as 10h40),
-//   no maximo MaxOperacoesDia por pregao. Zera a mercado em HoraZerar.
+//   valendo so no candle seguinte.
+// Stop: EXATAMENTE na minima do candle de pullback.
+// Alvo: MultiploAlvo x o risco (maxima - minima do candle).
+// Venda: o espelho, abaixo da VWAP.
+// Novas entradas so de HoraInicio ate HoraFim. Zera em HoraZerar.
+// VWAP(1) e MediaExp sao as funcoes nativas do Profit.
 // WIN: 1 ponto = R$ 0,20 por contrato; tick de 5 pontos.
-// No grafico: VWAP (amarelo), media curta (azul), media longa (branco);
-//   candle de pullback de compra pintado de verde, de venda de vermelho.
 // =============================================================
 input
   PeriodoCurta(20);          // media exponencial curta
   PeriodoLonga(200);         // media exponencial longa
-  UsarFiltroMedias(true);    // exige as duas medias a favor (evita a Trip Zone)
-  ToleranciaToque(10);       // pontos da VWAP que ainda contam como toque
-  ExigeRecuo(true);          // pullback faz minima menor (compra) / maxima maior (venda)
-  ValidadeBarras(1);         // candles em que a ordem de entrada fica armada
-  OffsetStop(5);             // pontos alem da sombra para o stop
-  StopMinimo(40);            // risco minimo em pontos
-  StopMaximo(70);            // risco maximo em pontos (acima disso nao opera)
-  TipoAlvo(1);               // 1 = multiplo do risco | 2 = projecao da perna do dia
-  MultiploAlvo(3);           // alvo = risco x este numero (TipoAlvo 1)
-  ProjecaoPct(100);          // % da perna do dia projetada (TipoAlvo 2)
+  UsarFiltroMedias(true);    // compra so com curta > longa (venda: curta < longa)
+  ToleranciaToque(20);       // pontos da VWAP que ainda contam como toque
+  StopMaximo(0);             // risco maximo em pontos (0 = sem limite)
+  MultiploAlvo(2);           // alvo = risco x este numero
   HoraInicio(900);           // primeira entrada a partir deste candle
   HoraFim(1040);             // sem novas entradas a partir deste candle
   HoraZerar(1740);           // zera a mercado a partir deste candle
-  MaxOperacoesDia(3);        // entradas por pregao
   OperarCompra(true);
   OperarVenda(true);
   Segunda(true);
@@ -53,58 +35,21 @@ input
   Quinta(true);
   Sexta(true);
 var
-  vVwap, vCurta, vLonga, vCorpoMin, vCorpoMax : Float;
-  vMaxDia, vMinDia, vRisco, vStop, vAlvo      : Float;
-  vEntC, vStopC, vAlvoC, vRefC                : Float;
-  vEntV, vStopV, vAlvoV, vRefV                : Float;
-  nArmC, nArmV, nIdadeC, nIdadeV              : Integer;
-  nPos, nOpsDia, nDia                         : Integer;
-  bNovoDia, bDiaOk, bHorarioOk                : Boolean;
-  bTendAlta, bTendBaixa, bSinalC, bSinalV     : Boolean;
+  vVwap, vCurta, vLonga, vRisco  : Float;
+  vStopC, vAlvoC, vStopV, vAlvoV : Float;
+  vStop, vAlvo                   : Float;
+  nPos, nDia                     : Integer;
+  bDiaOk, bHorarioOk, bMesmoDia  : Boolean;
+  bSinalC, bSinalV               : Boolean;
 begin
-  // estado que passa de um candle para o outro
-  vEntC   := vEntC[1];
-  vStopC  := vStopC[1];
-  vAlvoC  := vAlvoC[1];
-  vRefC   := vRefC[1];
-  vEntV   := vEntV[1];
-  vStopV  := vStopV[1];
-  vAlvoV  := vAlvoV[1];
-  vRefV   := vRefV[1];
-  nArmC   := nArmC[1];
-  nArmV   := nArmV[1];
-  nIdadeC := nIdadeC[1] + 1;
-  nIdadeV := nIdadeV[1] + 1;
-  nOpsDia := nOpsDia[1];
-  vMaxDia := vMaxDia[1];
-  vMinDia := vMinDia[1];
-  vStop   := vStop[1];
-  vAlvo   := vAlvo[1];
+  vStopC := vStopC[1];
+  vAlvoC := vAlvoC[1];
+  vStopV := vStopV[1];
+  vAlvoV := vAlvoV[1];
+  vStop  := vStop[1];
+  vAlvo  := vAlvo[1];
 
-  // novo pregao: zera contagem, ordens armadas e a perna do dia
-  bNovoDia := False;
-  if (CurrentBar = 0) then
-    bNovoDia := True
-  else
-    begin
-      if (Date <> Date[1]) then
-        bNovoDia := True;
-    end;
-  if (bNovoDia) then
-    begin
-      nOpsDia := 0;
-      nArmC := 0;
-      nArmV := 0;
-      vMaxDia := High;
-      vMinDia := Low;
-    end
-  else
-    begin
-      if (High > vMaxDia) then vMaxDia := High;
-      if (Low < vMinDia) then vMinDia := Low;
-    end;
-
-  // VWAP do dia e medias
+  // VWAP do dia e medias (funcoes nativas)
   vVwap  := VWAP(1);
   vCurta := MediaExp(PeriodoCurta, Close);
   vLonga := MediaExp(PeriodoLonga, Close);
@@ -115,46 +60,27 @@ begin
   SetPlotColor(2, clAqua);
   SetPlotColor(3, clWhite);
 
-  // corpo do candle
-  if (Open < Close) then
+  // candle de pullback na VWAP
+  bSinalC := False;
+  bSinalV := False;
+  bMesmoDia := False;
+  if (CurrentBar > PeriodoLonga) then
     begin
-      vCorpoMin := Open;
-      vCorpoMax := Close;
-    end
-  else
-    begin
-      vCorpoMin := Close;
-      vCorpoMax := Open;
+      if (Date = Date[1]) then
+        bMesmoDia := True;
     end;
-
-  // tendencia pelas medias e candle de pullback na VWAP
-  bTendAlta  := False;
-  bTendBaixa := False;
-  bSinalC    := False;
-  bSinalV    := False;
-  if (CurrentBar > PeriodoLonga + 1) and (not bNovoDia) then
+  if (bMesmoDia) then
     begin
-      if (UsarFiltroMedias) then
-        begin
-          if (vCurta > vCurta[1]) and (vLonga > vLonga[1]) and (Close > vLonga) then
-            bTendAlta := True;
-          if (vCurta < vCurta[1]) and (vLonga < vLonga[1]) and (Close < vLonga) then
-            bTendBaixa := True;
-        end
-      else
-        begin
-          bTendAlta := True;
-          bTendBaixa := True;
-        end;
-
-      if (OperarCompra) and (bTendAlta) and (Close[1] > vVwap[1]) and
-         (Low <= vVwap + ToleranciaToque) and (vCorpoMin > vVwap) and
-         ((not ExigeRecuo) or (Low < Low[1])) then
+      vRisco := High - Low;
+      if (OperarCompra) and (Close[1] > vVwap[1]) and
+         (Low <= vVwap + ToleranciaToque) and (Close > vVwap) and
+         ((not UsarFiltroMedias) or (vCurta > vLonga)) and
+         ((StopMaximo = 0) or (vRisco <= StopMaximo)) and (vRisco > 0) then
         bSinalC := True;
-
-      if (OperarVenda) and (bTendBaixa) and (Close[1] < vVwap[1]) and
-         (High >= vVwap - ToleranciaToque) and (vCorpoMax < vVwap) and
-         ((not ExigeRecuo) or (High > High[1])) then
+      if (OperarVenda) and (Close[1] < vVwap[1]) and
+         (High >= vVwap - ToleranciaToque) and (Close < vVwap) and
+         ((not UsarFiltroMedias) or (vCurta < vLonga)) and
+         ((StopMaximo = 0) or (vRisco <= StopMaximo)) and (vRisco > 0) then
         bSinalV := True;
     end;
   if (bSinalC) then PaintBar(clGreen);
@@ -176,12 +102,8 @@ begin
     begin
       if (nPos[1] <> 1) then
         begin
-          // primeiro candle posicionado: congela stop e alvo do sinal
           vStop := vStopC;
           vAlvo := vAlvoC;
-          nOpsDia := nOpsDia + 1;
-          nArmC := 0;
-          nArmV := 0;
         end;
       if (Time >= HoraZerar) or ((nPos[1] = 1) and (Close < vStop)) then
         SellToCoverAtMarket
@@ -198,9 +120,6 @@ begin
         begin
           vStop := vStopV;
           vAlvo := vAlvoV;
-          nOpsDia := nOpsDia + 1;
-          nArmC := 0;
-          nArmV := 0;
         end;
       if (Time >= HoraZerar) or ((nPos[1] = -1) and (Close > vStop)) then
         BuyToCoverAtMarket
@@ -213,69 +132,17 @@ begin
     end
   else
     begin
-      // novo sinal de compra substitui o anterior
-      if (bSinalC) then
+      if (bHorarioOk) and (bSinalC) then
         begin
-          vEntC := High;
-          vRefC := Low;
-          vStopC := Low - OffsetStop;
-          vRisco := vEntC - vStopC;
-          if (vRisco < StopMinimo) then
-            begin
-              vStopC := vEntC - StopMinimo;
-              vRisco := StopMinimo;
-            end;
-          if (TipoAlvo = 2) then
-            vAlvoC := Low + (vMaxDia - vMinDia) * ProjecaoPct / 100
-          else
-            vAlvoC := vEntC + vRisco * MultiploAlvo;
-          nIdadeC := 0;
-          nArmC := 0;
-          nArmV := 0;
-          if (vRisco <= StopMaximo) and (vAlvoC > vEntC) then
-            nArmC := 1;
+          vStopC := Low;
+          vAlvoC := High + (High - Low) * MultiploAlvo;
+          BuyStop(High, High);
         end;
-      // novo sinal de venda substitui o anterior
-      if (bSinalV) then
+      if (bHorarioOk) and (bSinalV) then
         begin
-          vEntV := Low;
-          vRefV := High;
-          vStopV := High + OffsetStop;
-          vRisco := vStopV - vEntV;
-          if (vRisco < StopMinimo) then
-            begin
-              vStopV := vEntV + StopMinimo;
-              vRisco := StopMinimo;
-            end;
-          if (TipoAlvo = 2) then
-            vAlvoV := High - (vMaxDia - vMinDia) * ProjecaoPct / 100
-          else
-            vAlvoV := vEntV - vRisco * MultiploAlvo;
-          nIdadeV := 0;
-          nArmC := 0;
-          nArmV := 0;
-          if (vRisco <= StopMaximo) and (vAlvoV < vEntV) then
-            nArmV := 1;
-        end;
-
-      // cancela: validade vencida ou sombra perdida antes de disparar
-      if (nArmC = 1) then
-        begin
-          if (nIdadeC >= ValidadeBarras) or (Low < vRefC) then
-            nArmC := 0;
-        end;
-      if (nArmV = 1) then
-        begin
-          if (nIdadeV >= ValidadeBarras) or (High > vRefV) then
-            nArmV := 0;
-        end;
-
-      if (bHorarioOk) and (nOpsDia < MaxOperacoesDia) then
-        begin
-          if (nArmC = 1) then
-            BuyStop(vEntC, vEntC);
-          if (nArmV = 1) then
-            SellShortStop(vEntV, vEntV);
+          vStopV := High;
+          vAlvoV := Low - (High - Low) * MultiploAlvo;
+          SellShortStop(Low, Low);
         end;
       nPos := 0;
     end;
