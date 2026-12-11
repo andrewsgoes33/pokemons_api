@@ -1,0 +1,221 @@
+// =============================================================
+// Fluxo de agressao + VWAP (intradiario, compra e venda)
+//
+// Fluxo do candle: AgressionVolBalance = agressao de compra menos
+//   agressao de venda. A FORCA do fluxo e esse saldo dividido pela
+//   media do saldo (em modulo) dos ultimos PeriodoFluxo candles, entao
+//   vale para qualquer ativo: forca 2 = saldo 2x maior que o normal.
+// Posicao do fechamento no candle: 0 = fechou na minima, 1 = na maxima.
+// VWAP diaria (VWAP(1)) = preco medio ponderado pelo volume do dia,
+//   a referencia de "valor" (o Profit nao entrega volume por preco na
+//   NTSL; a VWAP e o substituto nativo mais proximo).
+//
+// Modo (Modo):
+//   1 = CONFIRMACAO: fluxo forte a favor e o candle fecha forte.
+//       Compra: forca >= ForcaMin, candle de alta, fechamento no terco
+//       de cima (posicao >= 0,6) e, com FiltroVWAP, acima da VWAP.
+//       Venda: o espelho, abaixo da VWAP.
+//   2 = ABSORCAO: fluxo forte CONTRA e o preco nao acompanha (alguem
+//       absorveu a agressao).
+//       Compra: forca <= -ForcaMin (venda agressiva forte) mas o candle
+//       fecha na metade de cima (posicao >= 0,5) e, com FiltroVWAP,
+//       abaixo da VWAP (preco descontado).
+//       Venda: compra agressiva forte, fechamento na metade de baixo e,
+//       com FiltroVWAP, acima da VWAP.
+// Filtro opcional do saldo do dia (UsarSaldoDia): compra so com o saldo
+//   acumulado do dia positivo, venda so negativo.
+// Entrada: ordem stop EXATAMENTE na maxima (compra) ou minima (venda)
+//   do candle sinal, valida so no candle seguinte.
+// Stop: menor minima / maior maxima dos ultimos BarrasStop candles ate
+//   o sinal (1 = o proprio candle sinal), congelado na entrada.
+// Alvo: MultiploAlvo x o risco.
+// No candle da entrada ficam so as ordens limite/stop; a saida a
+//   mercado (gap alem do stop) vale a partir do candle seguinte.
+// Horarios: HoraInicio 0 = sem limite; HoraFim 0 e HoraZerar 0 =
+//   automatico (penultimo candle do pregao anterior do proprio ativo).
+// Precisa do historico de negocios (agressao) no periodo do backtest:
+//   candles sem esse dado tem saldo 0 e nao geram sinal.
+// nPos guarda como o candle anterior terminou: 1 comprado, -1 vendido,
+//   0 fora; o [1] le o valor do candle anterior.
+// =============================================================
+input
+  Modo(1);                   // 1 = confirmacao | 2 = absorcao
+  PeriodoFluxo(20);          // candles para a media do saldo de agressao
+  ForcaMin(2);               // saldo do candle >= ForcaMin x a media
+  FiltroVWAP(true);          // confirmacao a favor da VWAP | absorcao no desconto
+  UsarSaldoDia(false);       // compra so com saldo do dia > 0, venda so < 0
+  BarrasStop(1);             // candles para o stop (1 = candle sinal)
+  MultiploAlvo(2);           // alvo = risco x multiplo
+  OperarCompra(true);
+  OperarVenda(true);
+  HoraInicio(0);             // primeira entrada a partir deste candle (0 = sem limite)
+  HoraFim(0);                // sem novas entradas a partir deste candle (0 = automatico)
+  HoraZerar(0);              // zera a mercado a partir deste candle (0 = automatico)
+  Segunda(true);
+  Terca(true);
+  Quarta(true);
+  Quinta(true);
+  Sexta(true);
+var
+  vSaldo, vSaldoDia, vSomaAbs, vMediaAbs, vX     : Float;
+  vForca, vPosicao, vVwap, vRisco, vAlvo         : Float;
+  vStopFixo, vGatilho                            : Float;
+  nPos, nDia, j                                  : Integer;
+  nHoraZerarAuto, nHoraZerar, nHoraFim           : Integer;
+  bPronto, bDiaOk, bHorarioOk                    : Boolean;
+  bSinalCompra, bSinalVenda                      : Boolean;
+begin
+  // fluxo do candle e saldo acumulado do dia
+  vSaldo := AgressionVolBalance;
+  if (CurrentBar = 0) then
+    vSaldoDia := vSaldo
+  else if (Date <> Date[1]) then
+    vSaldoDia := vSaldo
+  else
+    vSaldoDia := vSaldoDia[1] + vSaldo;
+
+  // fim do pregao: horario do penultimo candle do dia anterior
+  nHoraZerarAuto := nHoraZerarAuto[1];
+  if (CurrentBar >= 3) then
+    begin
+      if (Date <> Date[1]) and (Date[1] = Date[2]) then
+        nHoraZerarAuto := Time[2];
+    end;
+  nHoraZerar := HoraZerar;
+  if (HoraZerar = 0) then
+    nHoraZerar := nHoraZerarAuto;
+  nHoraFim := HoraFim;
+  if (HoraFim = 0) then
+    nHoraFim := nHoraZerar;
+
+  Plot(vSaldo);
+  Plot2(vSaldoDia);
+  SetPlotColor(1, clAqua);
+  SetPlotColor(2, clYellow);
+
+  bPronto := False;
+  if (CurrentBar > PeriodoFluxo + BarrasStop + 2) then
+    bPronto := True;
+
+  // sinal no candle que acabou de fechar
+  bSinalCompra := False;
+  bSinalVenda  := False;
+  if (bPronto) then
+    begin
+      // forca: saldo do candle contra a media do saldo em modulo
+      vSomaAbs := 0;
+      for j := 1 to PeriodoFluxo do
+        begin
+          vX := vSaldo[j];
+          if (vX < 0) then
+            vX := -vX;
+          vSomaAbs := vSomaAbs + vX;
+        end;
+      vMediaAbs := vSomaAbs / PeriodoFluxo;
+      vForca := 0;
+      if (vMediaAbs > 0) then
+        vForca := vSaldo / vMediaAbs;
+
+      vPosicao := 0.5;
+      if (High > Low) then
+        vPosicao := (Close - Low) / (High - Low);
+      vVwap := VWAP(1);
+
+      if (Modo = 2) then
+        begin
+          // absorcao: agressao forte contra e o preco nao acompanha
+          if (vForca <= -ForcaMin) and (vPosicao >= 0.5) and
+             ((not FiltroVWAP) or (Close < vVwap)) then
+            bSinalCompra := True;
+          if (vForca >= ForcaMin) and (vPosicao <= 0.5) and
+             ((not FiltroVWAP) or (Close > vVwap)) then
+            bSinalVenda := True;
+        end
+      else
+        begin
+          // confirmacao: agressao forte a favor e candle forte
+          if (vForca >= ForcaMin) and (Close > Open) and (vPosicao >= 0.6) and
+             ((not FiltroVWAP) or (Close > vVwap)) then
+            bSinalCompra := True;
+          if (vForca <= -ForcaMin) and (Close < Open) and (vPosicao <= 0.4) and
+             ((not FiltroVWAP) or (Close < vVwap)) then
+            bSinalVenda := True;
+        end;
+
+      if (UsarSaldoDia) then
+        begin
+          if (vSaldoDia <= 0) then bSinalCompra := False;
+          if (vSaldoDia >= 0) then bSinalVenda  := False;
+        end;
+    end;
+
+  // dias da semana e janela de horario
+  nDia := DayOfWeek(Date);
+  bDiaOk := False;
+  if (nDia = 1) and (Segunda) then bDiaOk := True;
+  if (nDia = 2) and (Terca)   then bDiaOk := True;
+  if (nDia = 3) and (Quarta)  then bDiaOk := True;
+  if (nDia = 4) and (Quinta)  then bDiaOk := True;
+  if (nDia = 5) and (Sexta)   then bDiaOk := True;
+  bHorarioOk := bDiaOk;
+  if (Time < HoraInicio) then
+    bHorarioOk := False;
+  if (nHoraFim > 0) and (Time >= nHoraFim) then
+    bHorarioOk := False;
+
+  if (IsBought) then
+    begin
+      if (nPos[1] <> 1) then
+        vStopFixo := Lowest(Low, BarrasStop)[1]
+      else
+        vStopFixo := vStopFixo[1];
+      vRisco := BuyPrice - vStopFixo;
+      vAlvo  := BuyPrice + MultiploAlvo * vRisco;
+
+      if ((nHoraZerar > 0) and (Time >= nHoraZerar)) or
+         ((nPos[1] = 1) and (Close < vStopFixo)) then
+        SellToCoverAtMarket
+      else
+        begin
+          SellToCoverLimit(vAlvo);
+          SellToCoverStop(vStopFixo, vStopFixo);
+        end;
+      nPos := 1;
+    end
+  else if (IsSold) then
+    begin
+      if (nPos[1] <> -1) then
+        vStopFixo := Highest(High, BarrasStop)[1]
+      else
+        vStopFixo := vStopFixo[1];
+      vRisco := vStopFixo - SellPrice;
+      vAlvo  := SellPrice - MultiploAlvo * vRisco;
+
+      if ((nHoraZerar > 0) and (Time >= nHoraZerar)) or
+         ((nPos[1] = -1) and (Close > vStopFixo)) then
+        BuyToCoverAtMarket
+      else
+        begin
+          BuyToCoverLimit(vAlvo);
+          BuyToCoverStop(vStopFixo, vStopFixo);
+        end;
+      nPos := -1;
+    end
+  else
+    begin
+      if (nPos[1] = 0) and (bPronto) and (bHorarioOk) then
+        begin
+          if (OperarCompra) and (bSinalCompra) then
+            begin
+              vGatilho := High;
+              BuyStop(vGatilho, vGatilho);
+            end
+          else if (OperarVenda) and (bSinalVenda) then
+            begin
+              vGatilho := Low;
+              SellShortStop(vGatilho, vGatilho);
+            end;
+        end;
+      nPos := 0;
+    end;
+end;
