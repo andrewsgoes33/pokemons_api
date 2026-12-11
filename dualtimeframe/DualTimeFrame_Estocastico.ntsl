@@ -1,7 +1,8 @@
 // =============================================================
 // Dual Time Frame com estocastico lento (ideia de Robert Miner)
-// Roda no grafico MENOR (ex.: 5 min) e calcula dentro do codigo o
-// estocastico lento do grafico MAIOR (ex.: 60 min).
+// Roda no grafico MENOR (ex.: 12 min) e calcula dentro do codigo o
+// estocastico lento do grafico MAIOR (ex.: 120 min). Fator 10 entre
+// os tempos: 120/12, 100/10, 60/6.
 //
 // Tempo maior: os candles menores sao agrupados em blocos de
 //   TempoMaior / TempoMenor candles, contados a partir do primeiro
@@ -30,18 +31,18 @@
 // No candle da entrada fica so a ordem stop; as saidas a mercado
 //   valem a partir do candle seguinte.
 //
-// Use TempoMaior multiplo de TempoMenor (60/5, 60/10, 60/6, 50/5,
-//   50/10) e rode a estrategia num grafico de TempoMenor minutos.
+// Use TempoMaior multiplo de TempoMenor (120/12, 100/10, 60/6, 60/5)
+//   e rode a estrategia num grafico de TempoMenor minutos.
 // No painel: %K (azul) e %D (amarelo) do tempo maior e %K do tempo
 //   menor (branco).
 // nPos guarda como o candle anterior terminou: 1 comprado, -1 vendido,
 //   0 fora; o [1] le o valor do candle anterior.
 // =============================================================
 input
-  TempoMaior(60);            // minutos do grafico maior
-  TempoMenor(5);             // minutos do grafico em que a estrategia roda
+  TempoMaior(120);           // minutos do grafico maior
+  TempoMenor(12);            // minutos do grafico em que a estrategia roda
   PeriodoMaior(8);           // estocastico lento do tempo maior
-  ModoMaior(0);              // 0 = %K acima/abaixo do %D | 1 = %K subindo/caindo
+  ModoMaior(1);              // 1 = %K subindo/caindo | 0 = %K acima/abaixo do %D
   UsarMaiorFechado(false);   // true = so blocos maiores fechados
   PeriodoMenor(8);           // estocastico lento do tempo menor
   NivelCompra(20);           // compra quando o %K menor cruza este nivel para cima
