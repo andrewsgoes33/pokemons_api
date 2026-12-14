@@ -1,0 +1,42 @@
+input
+  deslocamento(0);//ATENÇÃO: 0 para intraday e 1 para diário
+  stop_no_tempo(7);//dias
+  Segunda(true);
+  Terca(true);
+  Quarta(true);
+  Quinta(true);
+  Sexta(true);
+var
+  vMaxima, vIFR    : float;
+  diaentr,contagem : integer;
+  nDia             : integer;
+  bDiaOk           : boolean;
+begin
+  vMaxima := highest(high,2)[deslocamento];
+  vIFR := RSI(2,0);
+
+  // dia da semana liberado para entrar (1 = segunda ... 5 = sexta)
+  nDia := DayOfWeek(Date);
+  bDiaOk := False;
+  if (nDia = 1) and (Segunda) then bDiaOk := True;
+  if (nDia = 2) and (Terca)   then bDiaOk := True;
+  if (nDia = 3) and (Quarta)  then bDiaOk := True;
+  if (nDia = 4) and (Quinta)  then bDiaOk := True;
+  if (nDia = 5) and (Sexta)   then bDiaOk := True;
+
+  if (IsBought) then
+    begin
+      contagem := CurrentBar - diaentr;
+      SellToCoverlimit(vMaxima);
+      if (contagem >= stop_no_tempo) then
+        ClosePosition;
+    end;
+  if (BuyPosition = 0) and (bDiaOk) then
+    begin
+      if (vIFR < 20) then
+        begin
+          diaentr := currentbar;
+          BuyAtMarket;
+        end;
+    end;
+end;
